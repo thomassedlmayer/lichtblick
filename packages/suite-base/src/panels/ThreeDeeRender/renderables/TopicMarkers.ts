@@ -36,7 +36,7 @@ const DEFAULT_NAMESPACE_SETTINGS: LayerSettingsMarkerNamespace = {
 };
 
 export type MarkerTopicUserData = BaseUserData & {
-  topic: string;
+  streamId: string;
   settings: LayerSettingsMarker;
 };
 
@@ -86,7 +86,7 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
       default:
         // Unknown action
         this.renderer.settings.errors.addToTopic(
-          this.topic,
+          this.userData.streamId,
           INVALID_MARKER_ACTION,
           `Invalid marker action ${marker.action}`,
         );
@@ -106,7 +106,7 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
   public startFrame(currentTime: bigint, renderFrameId: string, fixedFrameId: string): void {
     this.visible = this.userData.settings.visible;
     if (!this.visible) {
-      this.renderer.settings.errors.clearTopic(this.topic);
+      this.renderer.settings.errors.clearTopic(this.userData.streamId);
       return;
     }
 
@@ -141,7 +141,7 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
           srcTime,
         );
         renderable.visible = updated;
-        const topic = renderable.userData.topic;
+        const topic = renderable.userData.streamId;
         if (!updated) {
           const message = missingTransformMessage(renderFrameId, fixedFrameId, frameId);
           this.renderer.settings.errors.addToTopic(topic, MISSING_TRANSFORM, message);
@@ -155,7 +155,7 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
   #addOrUpdateMarker(marker: Marker, receiveTime: bigint): void {
     let ns = this.namespaces.get(marker.ns);
     if (!ns) {
-      ns = new MarkersNamespace(this.topic, marker.ns, this.renderer);
+      ns = new MarkersNamespace(this.userData.streamId, marker.ns, this.renderer);
       this.namespaces.set(marker.ns, ns);
     }
 
@@ -220,53 +220,53 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
     const pool = this.renderer.markerPool;
     switch (marker.type) {
       case MarkerType.ARROW:
-        return pool.acquire(MarkerType.ARROW, this.topic, marker, receiveTime);
+        return pool.acquire(MarkerType.ARROW, this.userData.streamId, marker, receiveTime);
       case MarkerType.CUBE:
-        return pool.acquire(MarkerType.CUBE, this.topic, marker, receiveTime);
+        return pool.acquire(MarkerType.CUBE, this.userData.streamId, marker, receiveTime);
       case MarkerType.SPHERE:
-        return pool.acquire(MarkerType.SPHERE, this.topic, marker, receiveTime);
+        return pool.acquire(MarkerType.SPHERE, this.userData.streamId, marker, receiveTime);
       case MarkerType.CYLINDER:
-        return pool.acquire(MarkerType.CYLINDER, this.topic, marker, receiveTime);
+        return pool.acquire(MarkerType.CYLINDER, this.userData.streamId, marker, receiveTime);
       case MarkerType.LINE_STRIP:
         if (marker.points.length === 0) {
-          const markerId = getMarkerId(this.topic, marker.ns, marker.id);
+          const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
           this.renderer.settings.errors.addToTopic(
-            this.topic,
+            this.userData.streamId,
             INVALID_LINE_STRIP,
             `LINE_STRIP marker ${markerId} has no points`,
           );
           return undefined;
         } else if (marker.points.length === 1) {
-          const markerId = getMarkerId(this.topic, marker.ns, marker.id);
+          const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
           this.renderer.settings.errors.addToTopic(
-            this.topic,
+            this.userData.streamId,
             INVALID_LINE_STRIP,
             `LINE_STRIP marker ${markerId} only has one point`,
           );
           return undefined;
         }
-        return pool.acquire(MarkerType.LINE_STRIP, this.topic, marker, receiveTime);
+        return pool.acquire(MarkerType.LINE_STRIP, this.userData.streamId, marker, receiveTime);
       case MarkerType.LINE_LIST:
         if (marker.points.length === 0) {
-          const markerId = getMarkerId(this.topic, marker.ns, marker.id);
+          const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
           this.renderer.settings.errors.addToTopic(
-            this.topic,
+            this.userData.streamId,
             INVALID_LINE_LIST,
             `LINE_LIST marker ${markerId} has no points`,
           );
           return undefined;
         } else if (marker.points.length === 1) {
-          const markerId = getMarkerId(this.topic, marker.ns, marker.id);
+          const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
           this.renderer.settings.errors.addToTopic(
-            this.topic,
+            this.userData.streamId,
             INVALID_LINE_LIST,
             `LINE_LIST marker ${markerId} only has one point`,
           );
           return undefined;
         } else if (marker.points.length % 2 !== 0) {
-          const markerId = getMarkerId(this.topic, marker.ns, marker.id);
+          const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
           this.renderer.settings.errors.addToTopic(
-            this.topic,
+            this.userData.streamId,
             INVALID_LINE_LIST,
             `LINE_LIST marker ${markerId} has an odd number of points (${marker.points.length})`,
           );
@@ -274,54 +274,64 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
             return undefined;
           }
         }
-        return pool.acquire(MarkerType.LINE_LIST, this.topic, marker, receiveTime);
+        return pool.acquire(MarkerType.LINE_LIST, this.userData.streamId, marker, receiveTime);
       case MarkerType.CUBE_LIST:
         if (marker.points.length === 0) {
-          const markerId = getMarkerId(this.topic, marker.ns, marker.id);
+          const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
           this.renderer.settings.errors.addToTopic(
-            this.topic,
+            this.userData.streamId,
             INVALID_CUBE_LIST,
             `CUBE_LIST marker ${markerId} has no points`,
           );
           return undefined;
         }
-        return pool.acquire(MarkerType.CUBE_LIST, this.topic, marker, receiveTime);
+        return pool.acquire(MarkerType.CUBE_LIST, this.userData.streamId, marker, receiveTime);
       case MarkerType.SPHERE_LIST:
         if (marker.points.length === 0) {
-          const markerId = getMarkerId(this.topic, marker.ns, marker.id);
+          const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
           this.renderer.settings.errors.addToTopic(
-            this.topic,
+            this.userData.streamId,
             INVALID_SPHERE_LIST,
             `SPHERE_LIST marker ${markerId} has no points`,
           );
           return undefined;
         }
-        return pool.acquire(MarkerType.SPHERE_LIST, this.topic, marker, receiveTime);
+        return pool.acquire(MarkerType.SPHERE_LIST, this.userData.streamId, marker, receiveTime);
       case MarkerType.POINTS:
         if (marker.points.length === 0) {
-          const markerId = getMarkerId(this.topic, marker.ns, marker.id);
+          const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
           this.renderer.settings.errors.addToTopic(
-            this.topic,
+            this.userData.streamId,
             INVALID_POINTS_LIST,
             `POINTS marker ${markerId} has no points`,
           );
           return undefined;
         }
-        return pool.acquire(MarkerType.POINTS, this.topic, marker, receiveTime);
+        return pool.acquire(MarkerType.POINTS, this.userData.streamId, marker, receiveTime);
       case MarkerType.TEXT_VIEW_FACING:
-        return pool.acquire(MarkerType.TEXT_VIEW_FACING, this.topic, marker, receiveTime);
+        return pool.acquire(
+          MarkerType.TEXT_VIEW_FACING,
+          this.userData.streamId,
+          marker,
+          receiveTime,
+        );
       case MarkerType.MESH_RESOURCE: {
-        const renderable = pool.acquire(MarkerType.MESH_RESOURCE, this.topic, marker, receiveTime);
+        const renderable = pool.acquire(
+          MarkerType.MESH_RESOURCE,
+          this.userData.streamId,
+          marker,
+          receiveTime,
+        );
         // Force reload the mesh
         (renderable as RenderableMeshResource).update(marker, receiveTime, true);
         return renderable;
       }
       case MarkerType.TRIANGLE_LIST:
-        return pool.acquire(MarkerType.TRIANGLE_LIST, this.topic, marker, receiveTime);
+        return pool.acquire(MarkerType.TRIANGLE_LIST, this.userData.streamId, marker, receiveTime);
       default: {
-        const markerId = getMarkerId(this.topic, marker.ns, marker.id);
+        const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
         this.renderer.settings.errors.addToTopic(
-          this.topic,
+          this.userData.streamId,
           INVALID_MARKER_TYPE,
           `Marker ${markerId} has invalid type ${marker.type}`,
         );

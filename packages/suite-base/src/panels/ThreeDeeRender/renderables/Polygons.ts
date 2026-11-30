@@ -52,7 +52,7 @@ const DEFAULT_SETTINGS: LayerSettingsPolygon = {
 
 export type PolygonUserData = BaseUserData & {
   settings: LayerSettingsPolygon;
-  topic: string;
+  streamId: string;
   polygonStamped: PolygonStamped;
   lines: RenderableLineStrip | undefined;
 };
@@ -88,11 +88,11 @@ export class Polygons extends SceneExtension<PolygonRenderable> {
     const configTopics = this.renderer.getTopicSettings();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       if (!topicIsConvertibleToSchema(topic, POLYGON_STAMPED_DATATYPES)) {
         continue;
       }
-      const config = (configTopics[topic.name] ?? {}) as Partial<LayerSettingsPolygon>;
+      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsPolygon>;
 
       // prettier-ignore
       const fields: SettingsTreeFields = {
@@ -109,9 +109,9 @@ export class Polygons extends SceneExtension<PolygonRenderable> {
       };
 
       entries.push({
-        path: ["topics", topic.name],
+        path: ["topics", topic.channelId],
         node: {
-          label: this.renderer.getTopicLabel(topic.name),
+          label: this.renderer.getTopicLabel(topic.channelId),
           icon: "Star",
           fields,
           visible: config.visible ?? DEFAULT_SETTINGS.visible,
@@ -145,7 +145,7 @@ export class Polygons extends SceneExtension<PolygonRenderable> {
   };
 
   #handlePolygon = (messageEvent: PartialMessageEvent<PolygonStamped>): void => {
-    const topic = this.renderer.getRenderTopic(messageEvent);
+    const topic = this.renderer.getRenderStreamId(messageEvent);
     const polygonStamped = normalizePolygonStamped(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
 
@@ -162,7 +162,7 @@ export class Polygons extends SceneExtension<PolygonRenderable> {
         pose: makePose(),
         settingsPath: this.renderer.getSettingsPath(["topics", topic]),
         settings,
-        topic,
+        streamId: topic,
         polygonStamped,
         lines: undefined,
       });
@@ -186,7 +186,7 @@ export class Polygons extends SceneExtension<PolygonRenderable> {
     renderable.userData.frameId = this.renderer.normalizeFrameId(polygonStamped.header.frame_id);
     renderable.userData.polygonStamped = polygonStamped;
 
-    const topic = renderable.userData.topic;
+    const topic = renderable.userData.streamId;
     const linesMarker = createLineStripMarker(polygonStamped, settings);
     if (!renderable.userData.lines) {
       renderable.userData.lines = new RenderableLineStrip(

@@ -56,7 +56,8 @@ export class MarkerPool {
       if (renderable) {
         renderable.userData.settingsPath = ["topics", topic];
         renderable.userData.settings = { visible: true, frameLocked: marker.frame_locked };
-        renderable.userData.topic = topic;
+        renderable.userData.streamId = topic;
+        renderable.userData.topic = this.renderer.getStreamTopic(topic);
         renderable.name = getMarkerId(topic, marker.ns, marker.id);
         renderable.update(marker, receiveTime);
         return renderable;

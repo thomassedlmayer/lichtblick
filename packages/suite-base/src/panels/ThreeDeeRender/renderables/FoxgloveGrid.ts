@@ -111,7 +111,7 @@ interface GridShaderMaterial extends THREE.ShaderMaterial {
 
 export type FoxgloveGridUserData = BaseUserData & {
   settings: LayerSettingsFoxgloveGrid;
-  topic: string;
+  streamId: string;
   foxgloveGrid: Grid;
   mesh: THREE.Mesh;
   texture: THREE.DataTexture;
@@ -202,7 +202,7 @@ export class FoxgloveGridRenderable extends Renderable<FoxgloveGridUserData> {
         if (!fieldReader) {
           const typeName = NumericType[type];
           const message = `Grid field "${name}" is invalid. type=${typeName}, offset=${offset}, stride=${cell_stride}`;
-          invalidFoxgloveGridError(this.renderer, this.userData.topic, message);
+          invalidFoxgloveGridError(this.renderer, this.userData.streamId, message);
           return undefined;
         }
         return fieldReader;
@@ -416,21 +416,21 @@ export class FoxgloveGrid extends SceneExtension<FoxgloveGridRenderable> {
     const configTopics = this.renderer.getTopicSettings();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       if (!topicIsConvertibleToSchema(topic, GRID_DATATYPES)) {
         continue;
       }
-      const config = (configTopics[topic.name] ?? {}) as Partial<LayerSettingsFoxgloveGrid>;
+      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsFoxgloveGrid>;
 
       const colorModeFields = colorModeSettingsFields({
-        msgFields: this.#fieldsByTopic.get(topic.name),
+        msgFields: this.#fieldsByTopic.get(topic.channelId),
         config,
         defaults: DEFAULT_SETTINGS,
         modifiers: { supportsPackedRgbModes: false, supportsRgbaFieldsMode: true },
       });
 
       const node: SettingsTreeNodeWithActionHandler = {
-        order: topic.name.toLocaleLowerCase(),
+        order: topic.topic.toLocaleLowerCase(),
         icon: "Cells",
         visible: config.visible ?? DEFAULT_SETTINGS.visible,
         fields: {
@@ -445,7 +445,7 @@ export class FoxgloveGrid extends SceneExtension<FoxgloveGridRenderable> {
       };
 
       entries.push({
-        path: ["topics", topic.name],
+        path: ["topics", topic.channelId],
         node,
       });
     }
@@ -483,13 +483,13 @@ export class FoxgloveGrid extends SceneExtension<FoxgloveGridRenderable> {
   };
 
   #handleFoxgloveGrid = (messageEvent: PartialMessageEvent<Grid>): void => {
-    const topic = this.renderer.getRenderTopic(messageEvent);
+    const topic = this.renderer.getRenderStreamId(messageEvent);
     const foxgloveGrid = normalizeFoxgloveGrid(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
 
     let renderable = this.renderables.get(topic);
 
-    if (!this.#validateFoxgloveGrid(foxgloveGrid, this.renderer.getRenderTopic(messageEvent))) {
+    if (!this.#validateFoxgloveGrid(foxgloveGrid, this.renderer.getRenderStreamId(messageEvent))) {
       if (renderable) {
         renderable.visible = false;
       }
@@ -547,7 +547,7 @@ export class FoxgloveGrid extends SceneExtension<FoxgloveGridRenderable> {
         pose: foxgloveGrid.pose,
         settingsPath: this.renderer.getSettingsPath(["topics", topic]),
         settings,
-        topic,
+        streamId: topic,
         foxgloveGrid,
         mesh,
         texture,

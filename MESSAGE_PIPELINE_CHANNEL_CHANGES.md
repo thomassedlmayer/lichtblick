@@ -1,13 +1,13 @@
 # Message pipeline: changes from `main`
 
 This document compares local `main` with the working tree on
-`fix/multi-schema-topics`, as inspected on 2026-11-06. It includes tracked edits
+`fix/multi-schema-topics`. It includes tracked edits
 and new channel-related files, not just committed changes.
 
-The two commits ahead of `main` (`11cd136de` and `62e068a3a`) introduce
-independent converter outputs, output settings, and settings identity preservation.
-The uncommitted work extends that model into native and virtual channel discovery,
-selection, playback, historical reads, and inspection UI.
+All comparisons use `main` as the baseline. The working tree adds independent
+converter outputs, output settings, native and virtual channel discovery,
+selection, playback, historical reads, and inspection UI. Intermediate branch
+implementations are outside this comparison.
 
 Interface excerpts below omit unchanged members. They describe the implementation
 at inspection time, rather than a proposed API. No tests were run for this document.
@@ -26,7 +26,8 @@ The new implementation separates these responsibilities:
 | Native channel | One source stream, with its own identity and decoding information. |
 | Virtual channel | One converter registration applied to one native input channel. |
 | Schema | Describes message structure and selects compatible converters/render handlers. It does not uniquely identify a producer. |
-| Output descriptor/key | Identifies an original or converted output for rendering and configuration. |
+| Render stream | Advertised channel ID, real topic, schema, label and conversion metadata for renderer state. |
+| Legacy output key | Compatibility alias for existing serialized settings and selections. |
 
 For example, `/data` can contain native channels A and B, plus converter X and
 converter Y applied to A. Even when X and Y produce the same schema, they have
@@ -175,8 +176,8 @@ export type MessageEvent<T = unknown> = {
 A converted event carries the virtual channel ID, destination `schemaName`, and
 converter output metadata. Its `topic` remains the source topic, and its input
 remains accessible through `originalMessageEvent`. Missing `output` metadata
-denotes original data. Channel identity can also be recovered from the original
-event when deriving a renderer output key.
+denotes original data. Renderer routing uses the event's channel ID, with a logical
+topic/schema and converter fallback for events without IDs.
 
 ### `SubscribeMessageRangeArgs`: matching historical selection
 
@@ -316,7 +317,8 @@ fixtures.
 
 ## Rendering and saved settings
 
-Sources: [IRenderer.ts](packages/suite-base/src/panels/ThreeDeeRender/IRenderer.ts)
+Sources: [IRenderer.ts](packages/suite-base/src/panels/ThreeDeeRender/IRenderer.ts),
+[renderStreams.ts](packages/suite-base/src/util/renderStreams.ts),
 and [topicOutput.ts](packages/suite-base/src/util/topicOutput.ts).
 
 ### Configuration storage
@@ -348,10 +350,10 @@ into the layout.
 These methods have no equivalent output-aware contract on `main`:
 
 ```ts
-readonly renderTopics: readonly RenderTopic[];
+readonly renderStreams: readonly RenderStream[];
 getTopicSettings(): Readonly<Record<string, Partial<BaseSettings> | undefined>>;
-getRenderTopic(event: Pick<MessageEvent, "topic" | "schemaName" | "output">): string;
-getSourceTopic(key: string): string;
+getRenderStreamId(event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">): string;
+getStreamTopic(channelId: string): string;
 resolveTopicOutput(key: string | undefined, schemas: ReadonlySet<string>): string | undefined;
 getTopicLabel(key: string): string;
 getSettingsPath(path: readonly string[]): string[];
@@ -359,10 +361,46 @@ saveTopicSetting(path: readonly string[], value: unknown): void;
 setTopicSettings(draft: RendererConfig, key: string, settings: Partial<BaseSettings>): void;
 ```
 
-The concrete `Renderer.getRenderTopic` additionally accepts optional event channel
-and original-event metadata in its `Pick`, which it uses to resolve exact outputs.
-These helpers centralize output identity and effective settings for renderables.
-Schema handlers remain schema-based; state and visibility distinguish producers.
+On `main`, the renderer consumes `Topic` entries and indexes them by real topic
+name in `topicsByName`. Renderables use `MessageEvent.topic` to identify their
+state and look up topic settings. There is no `RenderStream` descriptor or public
+`Channel` catalog.
+
+The working tree adds the internal `RenderStream` descriptor: `channelId`
+identifies one native channel or converter output at runtime, while `topic`
+contains the real topic name. It also carries the schema, display labels and
+conversion metadata. Renderer state can therefore distinguish streams sharing
+the same topic and schema. The public `Channel` type is also added relative to
+`main`; it advertises stream identity, while `RenderStream` provides the
+renderer-specific view and settings compatibility metadata.
+
+Descriptors consume `RenderState.channels` and the advertised
+converter metadata; the shared discovery helper supports hosts without a catalog.
+Panels use the catalog's opaque virtual IDs directly in subscriptions.
+`Renderer` indexes streams by channel ID. ID-free events use logical topic/schema
+and converter identity; ambiguous logical matches do not choose a native channel.
+Schema handlers remain schema-based, while renderable state uses channel IDs.
+Renderable user data gains `streamId` for state and settings lookup. Its existing
+`topic` field continues to hold the real topic name for picking and Object Details.
+
+Layouts from `main` retain their topic settings and real-topic Image/camera
+selections. The working tree adds per-output storage and serialized output-selection
+aliases, exposed by a descriptor's `legacyKey`. Runtime settings lookup uses
+channel IDs; saved settings use the topic/output keys described above and inherit
+topic settings when no output override exists. Reads do not migrate layouts. Missing explicit
+selections remain unavailable, overrides survive channel removal, and ambiguous
+unqualified output selections do not pick one of several channels. Legacy real-topic
+selections retain their first supported output behavior.
+
+Settings match topic, source schema, conversion kind and converter; duplicate
+inputs additionally use source channel IDs. File replacement retains matching
+logical settings, while a changed schema or converter does not reuse an output
+override. Reordering catalog entries does not change settings. Reordering sources
+can reassign `source:<index>:` IDs to otherwise indistinguishable streams; the
+existing layout format cannot detect that reassignment. Neither channel IDs nor
+legacy output keys guarantee persistence across recordings. No extra durable
+identity is provided. Compared with `main`, the working tree also adds settings-path
+translation and an output-specific configuration propagation bridge.
 
 ## Behavior changes at each pipeline boundary
 
@@ -385,8 +423,8 @@ Schema handlers remain schema-based; state and visibility distinguish producers.
 
 - Existing optional-field-free subscriptions remain usable. Sources without
   explicit channel IDs get logical native identities derived from topic/schema.
-- Topic names on events are unchanged. Renderer output keys are local identities,
-  not transport topic renames.
+- Topic names on events are unchanged. Renderer state uses advertised channel IDs;
+  serialized output keys remain compatibility aliases.
 - Channel IDs are source-local, not durable across reordered recordings or live
   reconnects that assign different numbers. Saved selections depending on those
   IDs have the same limitation.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2023-2026 Bayerische Motoren Werke Aktiengesellschaft (BMW AG)<lichtblick@bmwgroup.com>
+// SPDX-License-Identifier: MPL-2.0
+
 /** @jest-environment jsdom */
 
 // SPDX-FileCopyrightText: Copyright (C) 2023-2026 Bayerische Motoren Werke Aktiengesellschaft (BMW AG)<lichtblick@bmwgroup.com>
@@ -44,7 +47,7 @@ const createMockRenderer = (overrides?: Record<string, any>) => {
   const defaultRenderer = {
     dispose: jest.fn(),
     config: {},
-    renderTopics: [],
+    renderStreams: [],
     setTopics: jest.fn(),
     setParameters: jest.fn(),
     setCurrentTime: jest.fn(),
@@ -180,6 +183,50 @@ function buildTfMessages({
 }
 
 describe("ThreeDeeRender", () => {
+  it("subscribes with opaque advertised output IDs and reacts to catalog removal", async () => {
+    const customRenderer = createMockRenderer({
+      schemaSubscriptions: new Map([["Output", [{ shouldSubscribe: () => true }]]]),
+    });
+    jest.mocked(Renderer).mockImplementationOnce(() => customRenderer as unknown as Renderer);
+    const subscribe = jest.fn();
+    const context = createMockContext({ subscribe });
+    const topics: Topic[] = [
+      {
+        name: "/input",
+        schemaName: "Input",
+        channelId: "native-input",
+        conversionOutputs: [{ converterId: "converter", schemaName: "Output" }],
+      },
+    ];
+    const native = {
+      id: "native-input",
+      topic: "/input",
+      schemaName: "Input",
+      source: { kind: "native" as const },
+    };
+    const converted = {
+      id: "opaque-output",
+      topic: "/input",
+      schemaName: "Output",
+      source: { kind: "converted" as const, inputChannelId: native.id, converterId: "converter" },
+    };
+    render(<ThreeDeeRender {...setup({}, context)} />);
+    await waitFor(() => { expect(context.onRender).toBeDefined(); });
+    act(() => { context.onRender!({ topics, channels: [native, converted] }, jest.fn()); });
+    await waitFor(() =>
+      { expect(subscribe).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          topic: "/input",
+          channelId: "opaque-output",
+          converterId: "converter",
+          convertTo: "Output",
+        }),
+      ]); },
+    );
+    act(() => { context.onRender!({ topics, channels: [native] }, jest.fn()); });
+    await waitFor(() => { expect(subscribe).toHaveBeenLastCalledWith([]); });
+  });
+
   const mockAnalytics = { logEvent: jest.fn() };
   const mockedRenderer = jest.mocked(Renderer);
 
@@ -556,7 +603,7 @@ describe("ThreeDeeRender", () => {
       });
 
       await waitFor(() => {
-        expect(customRendererInstance.setTopics).toHaveBeenCalledWith(topics);
+        expect(customRendererInstance.setTopics).toHaveBeenCalledWith(topics, undefined);
       });
 
       // Then
@@ -592,7 +639,7 @@ describe("ThreeDeeRender", () => {
       });
 
       await waitFor(() => {
-        expect(customRendererInstance.setTopics).toHaveBeenCalledWith(topics);
+        expect(customRendererInstance.setTopics).toHaveBeenCalledWith(topics, undefined);
       });
 
       expect(mockContext.unstable_subscribeMessageRange).toHaveBeenCalledTimes(1);
@@ -648,7 +695,7 @@ describe("ThreeDeeRender", () => {
       });
 
       await waitFor(() => {
-        expect(customRendererInstance.setTopics).toHaveBeenCalledWith(topics);
+        expect(customRendererInstance.setTopics).toHaveBeenCalledWith(topics, undefined);
       });
 
       expect(mockContext.unstable_subscribeMessageRange).toHaveBeenCalledTimes(1);
@@ -703,7 +750,7 @@ describe("ThreeDeeRender", () => {
         });
 
         await waitFor(() => {
-          expect(customRendererInstance.setTopics).toHaveBeenCalledWith(topics);
+          expect(customRendererInstance.setTopics).toHaveBeenCalledWith(topics, undefined);
         });
 
         expect(mockContext.unstable_subscribeMessageRange).toHaveBeenCalledTimes(1);
@@ -762,7 +809,7 @@ describe("ThreeDeeRender", () => {
         });
 
         await waitFor(() => {
-          expect(customRendererInstance.setTopics).toHaveBeenCalledWith(topics);
+          expect(customRendererInstance.setTopics).toHaveBeenCalledWith(topics, undefined);
         });
 
         expect(mockContext.unstable_subscribeMessageRange).toHaveBeenCalledTimes(1);
@@ -1218,44 +1265,44 @@ describe("ThreeDeeRender", () => {
       { interfaceMode: "image", enablePreloading: false },
       { interfaceMode: "3d", enablePreloading: true },
       { interfaceMode: "image", enablePreloading: true },
-    ] as const)(
-      "detects converted transforms in $interfaceMode with preloading $enablePreloading",
-      async ({ interfaceMode, enablePreloading }) => {
-        const topic = RenderStateBuilder.topic({
-          name: "/custom-transforms",
-          schemaName: "custom.Transforms",
-          conversionOutputs: [
-            { converterId: "transform-converter", schemaName: "foxglove.FrameTransform" },
-          ],
-        });
-        const mockContext = createMockContext({
-          initialState: { scene: { transforms: { enablePreloading } } },
-        });
-        render(<ThreeDeeRender {...setup({ interfaceMode }, mockContext)} />);
-        await waitFor(() => {
-          expect(mockContext.onRender).toBeDefined();
-        });
+    ] as const)("detects converted transforms in $interfaceMode with preloading $enablePreloading", async ({
+      interfaceMode,
+      enablePreloading,
+    }) => {
+      const topic = RenderStateBuilder.topic({
+        name: "/custom-transforms",
+        schemaName: "custom.Transforms",
+        conversionOutputs: [
+          { converterId: "transform-converter", schemaName: "foxglove.FrameTransform" },
+        ],
+      });
+      const mockContext = createMockContext({
+        initialState: { scene: { transforms: { enablePreloading } } },
+      });
+      render(<ThreeDeeRender {...setup({ interfaceMode }, mockContext)} />);
+      await waitFor(() => {
+        expect(mockContext.onRender).toBeDefined();
+      });
 
-        act(() => {
-          mockContext.onRender!({ topics: [topic] }, jest.fn());
-        });
+      act(() => {
+        mockContext.onRender!({ topics: [topic] }, jest.fn());
+      });
 
-        const expectedAlert = expect.objectContaining({ severity: "info", tip: expect.any(String) });
-        await waitFor(() => {
-          expect(lastAlertFor(mockContext, TRANSFORM_ALERT_ID)).toEqual(
-            enablePreloading ? undefined : expectedAlert,
-          );
-        });
+      const expectedAlert = expect.objectContaining({ severity: "info", tip: expect.any(String) });
+      await waitFor(() => {
+        expect(lastAlertFor(mockContext, TRANSFORM_ALERT_ID)).toEqual(
+          enablePreloading ? undefined : expectedAlert,
+        );
+      });
 
-        // Removing the conversion output removes the reason to recommend preloading.
-        act(() => {
-          mockContext.onRender!({ topics: [{ ...topic, conversionOutputs: [] }] }, jest.fn());
-        });
-        await waitFor(() => {
-          expect(lastAlertFor(mockContext, TRANSFORM_ALERT_ID)).toBeUndefined();
-        });
-      },
-    );
+      // Removing the conversion output removes the reason to recommend preloading.
+      act(() => {
+        mockContext.onRender!({ topics: [{ ...topic, conversionOutputs: [] }] }, jest.fn());
+      });
+      await waitFor(() => {
+        expect(lastAlertFor(mockContext, TRANSFORM_ALERT_ID)).toBeUndefined();
+      });
+    });
 
     it("clears the alert when a transform topic exists but preloading is enabled", async () => {
       // Given

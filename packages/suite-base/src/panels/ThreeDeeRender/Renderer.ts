@@ -28,6 +28,7 @@ import {
   SettingsTreeNodeActionItem,
   SettingsTreeNodes,
   Topic,
+  Channel,
   VariableValue,
 } from "@lichtblick/suite";
 import { PanelContextMenuItem } from "@lichtblick/suite-base/components/PanelContextMenu";
@@ -44,15 +45,13 @@ import {
 import { LayerErrors } from "@lichtblick/suite-base/panels/ThreeDeeRender/LayerErrors";
 import { ICameraHandler } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/ICameraHandler";
 import IAnalytics from "@lichtblick/suite-base/services/IAnalytics";
+import { logicalOutputChannelId } from "@lichtblick/suite-base/util/channels";
+import { renderStreams, RenderStream } from "@lichtblick/suite-base/util/renderStreams";
 import {
-  renderTopics,
-  messageOutputKey,
-  messageChannelOutputKey,
   topicOutputKey,
   outputSettingsPath,
   resolveOutputConfig,
   withSettingsPath,
-  RenderTopic,
 } from "@lichtblick/suite-base/util/topicOutput";
 import { palette, fontMonospace } from "@lichtblick/theme";
 import { LabelMaterial, LabelPool } from "@lichtblick/three-text";
@@ -201,11 +200,14 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
   public settings: SettingsManager;
   // [{ name, datatype }]
   public topics: ReadonlyArray<Topic> | undefined;
-  public renderTopics: RenderTopic[] = [];
+  #channels: readonly Channel[] | undefined;
+  public renderStreams: RenderStream[] = [];
+  #streamsById = new Map<string, RenderStream>();
+  #streamsByLogicalKey = new Map<string, RenderStream | undefined>();
   #topicSettingsCache:
     | {
         config: Immutable<RendererConfig>;
-        topics: RenderTopic[];
+        topics: RenderStream[];
         settings: Record<string, Partial<import("./settings").BaseSettings> | undefined>;
       }
     | undefined;
@@ -216,39 +218,42 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
   > {
     if (
       this.#topicSettingsCache?.config === this.config &&
-      this.#topicSettingsCache.topics === this.renderTopics
+      this.#topicSettingsCache.topics === this.renderStreams
     ) {
       return this.#topicSettingsCache.settings;
     }
     const settings: Record<string, Partial<import("./settings").BaseSettings> | undefined> = {
       ...this.config.topics,
     };
-    for (const output of this.renderTopics) {
-      settings[output.name] = resolveOutputConfig(this.config, output, output.defaultConfig);
+    for (const output of this.renderStreams) {
+      settings[output.channelId] = resolveOutputConfig(this.config, output, output.defaultConfig);
     }
     this.#topicSettingsCache = {
       config: this.config,
-      topics: this.renderTopics,
+      topics: this.renderStreams,
       settings,
     };
     return settings;
   }
 
-  public getRenderTopic(
-    event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId" | "originalMessageEvent">,
+  public getRenderStreamId(
+    event: Pick<
+      MessageEvent,
+      "topic" | "schemaName" | "output" | "channelId" | "originalMessageEvent"
+    >,
   ): string {
-    const key = messageChannelOutputKey(event);
-    const unqualifiedKey = messageOutputKey(event);
+    if (event.channelId != undefined) {
+      return event.channelId;
+    }
+    // Older providers omit IDs. Ambiguous logical identities must not pick a channel.
     return (
-      this.renderTopics.find((entry) => topicOutputKey(entry.topic, entry.output) === key)?.name ??
-      this.renderTopics.find((entry) => topicOutputKey(entry.topic, entry.output) === unqualifiedKey)
-        ?.name ??
-      (event.output?.kind === "converted" ? unqualifiedKey : event.topic)
+      this.#streamsByLogicalKey.get(logicalOutputChannelId(event))?.channelId ??
+      logicalOutputChannelId(event)
     );
   }
 
-  public getSourceTopic(key: string): string {
-    return this.renderTopics.find((entry) => entry.name === key)?.topic ?? key;
+  public getStreamTopic(key: string): string {
+    return this.#streamsById.get(key)?.topic ?? key;
   }
 
   /** Resolve a legacy real-topic selection while keeping explicit output keys exact. */
@@ -259,14 +264,25 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     if (key == undefined) {
       return undefined;
     }
-    const output =
-      this.renderTopics.find((entry) => entry.name === key && schemas.has(entry.schemaName)) ??
-      this.renderTopics.find((entry) => entry.topic === key && schemas.has(entry.schemaName));
-    return output?.name ?? key;
+    const exact = this.#streamsById.get(key);
+    if (exact != undefined) {
+      return schemas.has(exact.schemaName) ? exact.channelId : key;
+    }
+    const aliases = this.renderStreams.filter(
+      (entry) => entry.legacyKey === key && schemas.has(entry.schemaName),
+    );
+    if (aliases.length === 1) {
+      return aliases[0]!.channelId;
+    }
+    // Real-topic selections retain their established first-supported-output behavior.
+    return (
+      this.renderStreams.find((entry) => entry.topic === key && schemas.has(entry.schemaName))
+        ?.channelId ?? key
+    );
   }
 
   public getTopicLabel(key: string): string {
-    const output = this.renderTopics.find((entry) => entry.name === key);
+    const output = this.#streamsById.get(key);
     if (output == undefined) {
       return key;
     }
@@ -278,7 +294,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
   public getSettingsPath(path: readonly string[]): string[] {
     const explicitOutput =
       path[0] === "topics"
-        ? this.renderTopics.find(
+        ? this.renderStreams.find(
             (entry) =>
               entry.topic === path[1] && topicOutputKey(entry.topic, entry.output) === path[2],
           )
@@ -286,7 +302,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     const output =
       explicitOutput ??
       (path[0] === "topics" || path[0] === "imageAnnotations"
-        ? this.renderTopics.find((entry) => entry.name === path[1])
+        ? this.renderStreams.find((entry) => entry.channelId === path[1])
         : undefined);
     if (output == undefined) {
       return [...path];
@@ -295,7 +311,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       path[0] === "topics" &&
       output.output.kind === "original" &&
       this.topics?.filter((entry) => entry.name === output.topic).length === 1 &&
-      this.renderTopics.filter((entry) => entry.topic === output.topic).length === 1;
+      this.renderStreams.filter((entry) => entry.topic === output.topic).length === 1;
     const basePath = singleNative ? ["topics", output.topic] : outputSettingsPath(output);
     return [...basePath, ...path.slice(explicitOutput == undefined ? 2 : 3)];
   }
@@ -305,9 +321,12 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     key: string,
     settings: Partial<import("./settings").BaseSettings>,
   ): void {
-    const output = this.renderTopics.find((entry) => entry.name === key);
-    if (output == undefined || (output.output.kind === "original" && key === output.topic)) {
-      draft.topics[key] = settings;
+    const output = this.#streamsById.get(key);
+    if (
+      output == undefined ||
+      (output.output.kind === "original" && output.legacyKey === output.topic)
+    ) {
+      draft.topics[output?.topic ?? key] = settings;
       return;
     }
     draft.topicOutputs ??= {};
@@ -436,16 +455,16 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       baseSettingsTree(this.interfaceMode),
       (entry) => {
         const path = this.getSettingsPath(entry.path);
-        if (path.length === entry.path.length) {
+        if (_.isEqual(path, entry.path)) {
           return entry;
         }
         const handler = entry.node.handler;
-        const output = this.renderTopics.find((item) => item.name === entry.path[1]);
+        const output = this.renderStreams.find((item) => item.channelId === entry.path[1]);
         return {
           path,
           node: {
             ...entry.node,
-            label: output?.label ?? entry.node.label,
+            label: path.length === 2 ? entry.node.label : (output?.label ?? entry.node.label),
             labelBadge:
               output?.output.kind === "converted"
                 ? { text: i18next.t("panelSettings:converted"), tooltip: output.converterLabel }
@@ -458,7 +477,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
                       withSettingsPath(action, [
                         entry.path[0]!,
                         entry.path[1]!,
-                        ...action.payload.path.slice(3),
+                        ...action.payload.path.slice(path.length),
                       ]),
                     );
                   },
@@ -479,7 +498,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
                 const outputs = Object.entries(node?.children ?? {}).filter(
                   ([key, child]) =>
                     child?.visible != undefined &&
-                    this.renderTopics.some(
+                    this.renderStreams.some(
                       (output) =>
                         output.topic === topic && topicOutputKey(topic, output.output) === key,
                     ),
@@ -1094,7 +1113,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     const { path, node } = entry;
     const topicName = path[1];
     if (path[0] === "topics" && topicName != undefined) {
-      const output = this.renderTopics.find(
+      const output = this.renderStreams.find(
         (topic) =>
           topic.topic === topicName && topicOutputKey(topic.topic, topic.output) === path[2],
       );
@@ -1260,17 +1279,33 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
 
   /** Update the list of topics and rebuild all settings nodes when the identity
    * of the topics list changes */
-  public setTopics(topics: ReadonlyArray<Topic> | undefined): void {
-    if (this.topics === topics) {
+  public setTopics(topics: ReadonlyArray<Topic> | undefined, channels?: readonly Channel[]): void {
+    if (this.topics === topics && this.#channels === channels) {
       return;
     }
-    const previousOutputs = this.renderTopics;
+    const previousOutputs = this.renderStreams;
     this.topics = topics;
-    this.renderTopics = renderTopics(topics);
+    this.#channels = channels;
+    this.renderStreams = renderStreams(topics, channels);
+    this.#streamsById = new Map(this.renderStreams.map((stream) => [stream.channelId, stream]));
+    this.#streamsByLogicalKey.clear();
+    for (const stream of this.renderStreams) {
+      const key = logicalOutputChannelId(stream);
+      this.#streamsByLogicalKey.set(key, this.#streamsByLogicalKey.has(key) ? undefined : stream);
+    }
     const removedKeys = new Set(
       previousOutputs
-        .filter((output) => !this.renderTopics.some((entry) => entry.name === output.name))
-        .map((output) => output.name),
+        .filter(
+          (output) =>
+            !this.renderStreams.some(
+              (entry) =>
+                entry.channelId === output.channelId &&
+                entry.topic === output.topic &&
+                entry.schemaName === output.schemaName &&
+                _.isEqual(entry.output, output.output),
+            ),
+        )
+        .map((output) => output.channelId),
     );
     for (const extension of this.sceneExtensions.values()) {
       for (const [key, renderable] of extension.renderables) {
@@ -1288,7 +1323,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       }
     }
     for (const output of previousOutputs) {
-      if (removedKeys.has(output.name)) {
+      if (removedKeys.has(output.channelId)) {
         this.settings.errors.clearPath(outputSettingsPath(output));
       }
     }
@@ -1301,7 +1336,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       this.settings.setNodesForKey(extension.extensionId, extension.settingsNodes());
     }
     const emptyOutputNodes: SettingsTreeEntry[] = [];
-    for (const output of this.renderTopics) {
+    for (const output of this.renderStreams) {
       if (
         !this.schemaSubscriptions.has(output.schemaName) ||
         FRAME_TRANSFORM_DATATYPES.has(output.schemaName) ||
@@ -1311,12 +1346,12 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       ) {
         continue;
       }
-      const path = this.getSettingsPath(["topics", output.name]);
+      const path = this.getSettingsPath(["topics", output.channelId]);
       const topicNode = this.settings.tree().topics?.children?.[output.topic];
       const node = path.length === 2 ? topicNode : topicNode?.children?.[path[2]!];
       if (node == undefined) {
         emptyOutputNodes.push({
-          path: ["topics", output.name],
+          path: ["topics", output.channelId],
           node: {
             label: output.label,
             labelBadge:

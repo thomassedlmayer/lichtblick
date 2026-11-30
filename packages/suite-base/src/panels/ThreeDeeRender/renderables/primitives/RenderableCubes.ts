@@ -187,7 +187,7 @@ export class RenderableCubes extends RenderablePrimitive {
   }
 
   public updateSettings(settings: LayerSettingsEntity): void {
-    this.update(this.userData.topic, this.userData.entity, settings, this.userData.receiveTime);
+    this.update(this.userData.streamId, this.userData.entity, settings, this.userData.receiveTime);
   }
 }
 

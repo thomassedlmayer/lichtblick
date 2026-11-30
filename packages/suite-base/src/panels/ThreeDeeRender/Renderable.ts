@@ -30,6 +30,8 @@ export type BaseUserData = {
   settings: BaseSettings;
   /** Topic that the Renderable belongs to, if applicable*/
   topic?: string;
+  /** Advertised channel identity used for renderer state and settings lookup. */
+  streamId?: string;
 };
 
 /**
@@ -62,6 +64,11 @@ export class Renderable<
     this.name = name;
     this.renderer = renderer;
     this.userData = userData;
+    this.userData.topic =
+      userData.topic ??
+      (userData.streamId == undefined
+        ? undefined
+        : (renderer?.getStreamTopic(userData.streamId) ?? userData.streamId));
   }
 
   /**
@@ -98,9 +105,7 @@ export class Renderable<
    */
   // eslint-disable-next-line no-restricted-syntax
   public get topic(): TUserData["topic"] {
-    return this.userData.topic == undefined
-      ? undefined
-      : (this.renderer?.getSourceTopic(this.userData.topic) ?? this.userData.topic);
+    return this.userData.topic;
   }
 
   /**

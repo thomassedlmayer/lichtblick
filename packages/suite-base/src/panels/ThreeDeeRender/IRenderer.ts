@@ -15,6 +15,7 @@ import {
   ParameterValue,
   SettingsIcon,
   Topic,
+  Channel,
   VariableValue,
 } from "@lichtblick/suite";
 import { PanelContextMenuItem } from "@lichtblick/suite-base/components/PanelContextMenu";
@@ -253,10 +254,12 @@ export interface IRenderer extends EventEmitter<RendererEvents> {
   debugPicking: boolean;
   // [{ name, datatype }]
   topics: ReadonlyArray<Topic> | undefined;
-  readonly renderTopics: readonly import("@lichtblick/suite-base/util/topicOutput").RenderTopic[];
+  readonly renderStreams: readonly import("@lichtblick/suite-base/util/renderStreams").RenderStream[];
   getTopicSettings(): Readonly<Record<string, Partial<BaseSettings> | undefined>>;
-  getRenderTopic(event: Pick<MessageEvent, "topic" | "schemaName" | "output">): string;
-  getSourceTopic(key: string): string;
+  getRenderStreamId(
+    event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">,
+  ): string;
+  getStreamTopic(key: string): string;
   resolveTopicOutput(key: string | undefined, schemas: ReadonlySet<string>): string | undefined;
   getTopicLabel(key: string): string;
   getSettingsPath(path: readonly string[]): string[];
@@ -368,7 +371,7 @@ export interface IRenderer extends EventEmitter<RendererEvents> {
 
   /** Update the list of topics and rebuild all settings nodes when the identity
    * of the topics list changes */
-  setTopics(topics: ReadonlyArray<Topic> | undefined): void;
+  setTopics(topics: ReadonlyArray<Topic> | undefined, channels?: readonly Channel[]): void;
 
   setParameters(parameters: Immutable<Map<string, ParameterValue>> | undefined): void;
 

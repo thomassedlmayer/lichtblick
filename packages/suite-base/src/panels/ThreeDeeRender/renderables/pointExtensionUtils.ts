@@ -8,7 +8,7 @@
 import { t } from "i18next";
 import * as THREE from "three";
 
-import { SettingsTreeNode, Topic } from "@lichtblick/suite";
+import { SettingsTreeNode } from "@lichtblick/suite";
 import { DynamicBufferGeometry } from "@lichtblick/suite-base/panels/ThreeDeeRender/DynamicBufferGeometry";
 import { IRenderer } from "@lichtblick/suite-base/panels/ThreeDeeRender/IRenderer";
 import { BaseUserData, Renderable } from "@lichtblick/suite-base/panels/ThreeDeeRender/Renderable";
@@ -20,6 +20,7 @@ import {
 import { BaseSettings } from "@lichtblick/suite-base/panels/ThreeDeeRender/settings";
 import { MAX_DURATION } from "@lichtblick/suite-base/panels/ThreeDeeRender/transforms";
 import { updatePose } from "@lichtblick/suite-base/panels/ThreeDeeRender/updatePose";
+import { RenderStream } from "@lichtblick/suite-base/util/renderStreams";
 
 import { LaserScanMaterial } from "./LaserScans";
 import {
@@ -73,7 +74,7 @@ export const POINT_CLOUD_REQUIRED_FIELDS = ["x", "y", "z"];
  * @returns  - settings node for the topic
  */
 export function pointSettingsNode(
-  topic: Topic,
+  topic: RenderStream,
   messageFields: string[],
   config: Partial<LayerSettingsPointExtension>,
   defaultSettings: LayerSettingsPointExtension = DEFAULT_POINT_SETTINGS,
@@ -100,7 +101,7 @@ export function pointSettingsNode(
   });
 
   const node: SettingsTreeNode = {
-    order: topic.name.toLocaleLowerCase(),
+    order: topic.topic.toLocaleLowerCase(),
     visible: config.visible ?? defaultSettings.visible,
     fields: {
       pointSize: {
@@ -191,7 +192,7 @@ export class PointsRenderable<TUserData extends BaseUserData = BaseUserData> ext
     const points = new THREE.Points<DynamicBufferGeometry, Material>(geometry, material);
     // We don't calculate the bounding sphere for points, so frustum culling is disabled
     points.frustumCulled = false;
-    points.name = `${userData.topic}:PointCloud:points`;
+    points.name = `${userData.streamId}:PointCloud:points`;
     points.userData = {
       pickingMaterial,
       instancePickingMaterial,
@@ -319,7 +320,7 @@ export function createInstancePickingMaterial<T extends LayerSettingsPointExtens
 }
 
 type RenderObjectHistoryUserData = BaseUserData & {
-  topic: string;
+  streamId: string;
   settings: LayerSettingsPointExtension;
 };
 

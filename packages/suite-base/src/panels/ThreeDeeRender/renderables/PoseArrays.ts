@@ -96,7 +96,7 @@ const tempColor3 = makeRgba();
 
 export type PoseArrayUserData = BaseUserData & {
   settings: LayerSettingsPoseArray;
-  topic: string;
+  streamId: string;
   poseArrayMessage: PoseArray;
   originalMessage: Record<string, RosValue>;
   axes: Axis[];
@@ -175,7 +175,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
     const configTopics = this.renderer.getTopicSettings();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       if (
         !(
           topicIsConvertibleToSchema(topic, POSE_ARRAY_DATATYPES) ||
@@ -185,7 +185,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
       ) {
         continue;
       }
-      const config = (configTopics[topic.name] ?? {}) as Partial<LayerSettingsPoseArray>;
+      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsPoseArray>;
       const displayType = config.type ?? getDefaultType(topic);
       const { axisScale, lineWidth } = config;
       const arrowScale = config.arrowScale ?? DEFAULT_ARROW_SCALE;
@@ -225,9 +225,9 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
       }
 
       entries.push({
-        path: ["topics", topic.name],
+        path: ["topics", topic.channelId],
         node: {
-          label: this.renderer.getTopicLabel(topic.name),
+          label: this.renderer.getTopicLabel(topic.channelId),
           icon: topicIsConvertibleToSchema(topic, NAV_PATH_DATATYPES) ? "Timeline" : "Flag",
           fields,
           visible: config.visible ?? DEFAULT_SETTINGS.visible,
@@ -252,7 +252,9 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
     if (renderable) {
       const settings = this.renderer.getTopicSettings()[topicName];
       const defaultType = {
-        type: getDefaultType(this.renderer.renderTopics.find((entry) => entry.name === topicName)),
+        type: getDefaultType(
+          this.renderer.renderStreams.find((entry) => entry.channelId === topicName),
+        ),
       };
       this.#updatePoseArrayRenderable(
         renderable,
@@ -268,7 +270,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
     const poseArrayMessage = normalizePoseArray(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
     this.#addPoseArray(
-      this.renderer.getRenderTopic(messageEvent),
+      this.renderer.getRenderStreamId(messageEvent),
       poseArrayMessage,
       messageEvent.message,
       receiveTime,
@@ -283,7 +285,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
     const poseArrayMessage = normalizeNavPathToPoseArray(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
     this.#addPoseArray(
-      this.renderer.getRenderTopic(messageEvent),
+      this.renderer.getRenderStreamId(messageEvent),
       poseArrayMessage,
       messageEvent.message,
       receiveTime,
@@ -294,7 +296,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
     const poseArrayMessage = normalizePosesInFrameToPoseArray(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
     this.#addPoseArray(
-      this.renderer.getRenderTopic(messageEvent),
+      this.renderer.getRenderStreamId(messageEvent),
       poseArrayMessage,
       messageEvent.message,
       receiveTime,
@@ -312,7 +314,9 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
       // Set the initial settings from default values merged with any user settings
       const userSettings = this.renderer.getTopicSettings()[topic];
       const defaultType = {
-        type: getDefaultType(this.renderer.renderTopics.find((entry) => entry.name === topic)),
+        type: getDefaultType(
+          this.renderer.renderStreams.find((entry) => entry.channelId === topic),
+        ),
       };
       const settings = { ...DEFAULT_SETTINGS, ...defaultType, ...userSettings };
 
@@ -323,7 +327,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
         pose: makePose(),
         settingsPath: this.renderer.getSettingsPath(["topics", topic]),
         settings,
-        topic,
+        streamId: topic,
         poseArrayMessage,
         originalMessage,
         axes: [],
@@ -430,7 +434,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
     renderable.userData.poseArrayMessage = poseArrayMessage;
     renderable.userData.originalMessage = originalMessage;
 
-    const { topic, settings: prevSettings } = renderable.userData;
+    const { streamId: topic, settings: prevSettings } = renderable.userData;
     const axisOrArrowSettingsChanged =
       settings.type !== prevSettings.type ||
       settings.axisScale !== prevSettings.axisScale ||
@@ -511,7 +515,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
   }
 }
 
-function getDefaultType(topic: Topic | undefined): DisplayType {
+function getDefaultType(topic: Pick<Topic, "schemaName"> | undefined): DisplayType {
   return topic != undefined && NAV_PATH_DATATYPES.has(topic.schemaName) ? "line" : DEFAULT_TYPE;
 }
 

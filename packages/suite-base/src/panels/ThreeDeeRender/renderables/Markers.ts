@@ -60,7 +60,7 @@ export class Markers extends SceneExtension<TopicMarkers> {
   public override settingsNodes(): SettingsTreeEntry[] {
     const configTopics = this.renderer.getTopicSettings();
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       if (
         !(
           topicIsConvertibleToSchema(topic, MARKER_ARRAY_DATATYPES) ||
@@ -69,12 +69,12 @@ export class Markers extends SceneExtension<TopicMarkers> {
       ) {
         continue;
       }
-      const config = (configTopics[topic.name] ?? {}) as Partial<LayerSettingsMarker>;
+      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsMarker>;
 
       const node: SettingsTreeNodeWithActionHandler = {
-        label: this.renderer.getTopicLabel(topic.name),
+        label: this.renderer.getTopicLabel(topic.channelId),
         icon: "Shapes",
-        order: topic.name.toLocaleLowerCase(),
+        order: topic.topic.toLocaleLowerCase(),
         fields: {
           color: { label: t("threeDee:color"), input: "rgba", value: config.color },
           showOutlines: {
@@ -95,7 +95,7 @@ export class Markers extends SceneExtension<TopicMarkers> {
       };
 
       // Create a list of all the namespaces for this topic
-      const topicMarkers = this.renderables.get(topic.name);
+      const topicMarkers = this.renderables.get(topic.channelId);
       const namespaces = Array.from(topicMarkers?.namespaces.values() ?? []).sort((a, b) =>
         a.namespace.localeCompare(b.namespace),
       );
@@ -113,7 +113,7 @@ export class Markers extends SceneExtension<TopicMarkers> {
         }
       }
 
-      entries.push({ path: ["topics", topic.name], node });
+      entries.push({ path: ["topics", topic.channelId], node });
     }
     return entries;
   }
@@ -185,7 +185,7 @@ export class Markers extends SceneExtension<TopicMarkers> {
   };
 
   #handleMarkerArray = (messageEvent: PartialMessageEvent<MarkerArray>): void => {
-    const topic = this.renderer.getRenderTopic(messageEvent);
+    const topic = this.renderer.getRenderStreamId(messageEvent);
     const markerArray = messageEvent.message;
     const receiveTime = toNanoSec(messageEvent.receiveTime);
 
@@ -198,7 +198,7 @@ export class Markers extends SceneExtension<TopicMarkers> {
   };
 
   #handleMarker = (messageEvent: PartialMessageEvent<Marker>): void => {
-    const topic = this.renderer.getRenderTopic(messageEvent);
+    const topic = this.renderer.getRenderStreamId(messageEvent);
     const marker = normalizeMarker(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
 
@@ -245,7 +245,7 @@ export class Markers extends SceneExtension<TopicMarkers> {
         frameId: this.renderer.normalizeFrameId(marker.header.frame_id),
         pose: makePose(),
         settingsPath: this.renderer.getSettingsPath(["topics", topic]),
-        topic,
+        streamId: topic,
         settings: { ...DEFAULT_SETTINGS, ...userSettings },
       });
       this.renderables.set(topic, topicMarkers);

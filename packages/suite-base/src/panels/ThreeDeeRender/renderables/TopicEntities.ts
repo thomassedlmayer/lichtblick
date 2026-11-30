@@ -28,7 +28,7 @@ import { updatePose } from "../updatePose";
 const INVALID_DELETION_TYPE = "INVALID_DELETION_TYPE";
 
 export type EntityTopicUserData = BaseUserData & {
-  topic: string;
+  streamId: string;
   settings: LayerSettingsEntity;
 };
 
@@ -92,7 +92,7 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
   public startFrame(currentTime: bigint, renderFrameId: string, fixedFrameId: string): void {
     this.visible = this.userData.settings.visible;
     if (!this.visible) {
-      this.renderer.settings.errors.clearTopic(this.userData.topic);
+      this.renderer.settings.errors.clearTopic(this.userData.streamId);
       return;
     }
 
@@ -122,7 +122,7 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
           srcTime,
         );
         renderable.visible = updated;
-        const topic = this.userData.topic;
+        const topic = this.userData.streamId;
         if (!updated) {
           const message = missingTransformMessage(renderFrameId, fixedFrameId, frameId);
           this.renderer.settings.errors.addToTopic(topic, MISSING_TRANSFORM, message);
@@ -154,7 +154,7 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
           renderables[primitiveType] = renderable;
           this.add(renderable);
         }
-        renderable.update(this.userData.topic, entity, this.userData.settings, receiveTime);
+        renderable.update(this.userData.streamId, entity, this.userData.settings, receiveTime);
       } else if (renderable) {
         this.remove(renderable);
         delete renderables[primitiveType];
@@ -174,7 +174,7 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
       default:
         // Unknown action
         this.renderer.settings.errors.addToTopic(
-          this.userData.topic,
+          this.userData.streamId,
           INVALID_DELETION_TYPE,
           `Invalid deletion type ${deletion.type}`,
         );

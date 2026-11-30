@@ -11,19 +11,14 @@ import * as THREE from "three";
 import { Opaque } from "ts-essentials";
 
 import { filterMap } from "@lichtblick/den/collection";
-import {
-  ICameraModel,
-  Immutable,
-  MessageEvent,
-  SettingsTreeAction,
-  Topic,
-} from "@lichtblick/suite";
+import { ICameraModel, Immutable, MessageEvent, SettingsTreeAction } from "@lichtblick/suite";
 import { Path } from "@lichtblick/suite-base/panels/ThreeDeeRender/LayerErrors";
 import { onlyLastByTopicMessage } from "@lichtblick/suite-base/panels/ThreeDeeRender/SceneExtension";
 import {
   ImageMarker as RosImageMarker,
   ImageMarkerArray as RosImageMarkerArray,
 } from "@lichtblick/suite-base/types/Messages";
+import { RenderStream } from "@lichtblick/suite-base/util/renderStreams";
 import { LabelPool } from "@lichtblick/three-text";
 
 import { RenderableTopicAnnotations } from "./RenderableTopicAnnotations";
@@ -45,8 +40,8 @@ interface ImageAnnotationsContext {
   initialCanvasWidth: number;
   initialCanvasHeight: number;
   initialPixelRatio: number;
-  topics(): readonly Topic[];
-  topicKey?: (event: Pick<MessageEvent, "topic" | "schemaName" | "output">) => string;
+  topics(): readonly RenderStream[];
+  topicKey?: (event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">) => string;
   topicLabel?: (key: string) => string;
   setOutputVisibility?: (key: string, options: { visible: boolean }) => void;
   config(): Immutable<ImageModeConfig>;
@@ -113,13 +108,13 @@ export class ImageAnnotations extends THREE.Object3D {
     ];
   }
 
-  public handleTopicsChanged(topics: readonly Topic[] | undefined): void {
+  public handleTopicsChanged(topics: readonly RenderStream[] | undefined): void {
     if (!topics) {
       return;
     }
     const availableAnnotationTopics = filterMap(topics, (topic) => {
       if (topicIsConvertibleToSchema(topic, ALL_SUPPORTED_ANNOTATION_SCHEMAS)) {
-        return topic.name;
+        return topic.channelId;
       }
       return undefined;
     });
@@ -215,10 +210,7 @@ export class ImageAnnotations extends THREE.Object3D {
       (this.#context.topicKey?.(messageEvent) ?? messageEvent.topic) as TopicName,
     );
     if (!renderable) {
-      renderable = new RenderableTopicAnnotations(
-        this.#context.topicKey?.(messageEvent) ?? messageEvent.topic,
-        this.#context.labelPool,
-      );
+      renderable = new RenderableTopicAnnotations(messageEvent.topic, this.#context.labelPool);
       renderable.setScale(this.#scale, this.#canvasWidth, this.#canvasHeight, this.#pixelRatio);
       renderable.setCameraModel(this.#cameraModel);
       this.#renderablesByTopic.set(
@@ -288,15 +280,18 @@ export class ImageAnnotations extends THREE.Object3D {
 
     // Sort annotation topics with prefixes matching the image topic to the top.
     if (config.imageTopic) {
-      sortPrefixMatchesToFront(annotationTopics, config.imageTopic, (topic) => topic.name);
+      const imageTopic =
+        this.#context.topics().find((stream) => stream.channelId === config.imageTopic)?.topic ??
+        config.imageTopic;
+      sortPrefixMatchesToFront(annotationTopics, imageTopic, (topic) => topic.topic);
     }
 
     for (const topic of annotationTopics) {
-      const settings = config.annotations?.[topic.name];
+      const settings = config.annotations?.[topic.channelId];
       entries.push({
-        path: ["imageAnnotations", topic.name],
+        path: ["imageAnnotations", topic.channelId],
         node: {
-          label: this.#context.topicLabel?.(topic.name) ?? topic.name,
+          label: this.#context.topicLabel?.(topic.channelId) ?? topic.channelId,
           visible: settings?.visible ?? false,
           handler: this.#handleSettingsAction.bind(this),
         },

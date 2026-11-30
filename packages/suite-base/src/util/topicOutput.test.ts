@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { MessageEvent, TopicOutputDescriptor } from "@lichtblick/suite";
+import { renderStreams } from "@lichtblick/suite-base/util/renderStreams";
 
 import {
   getConverterId,
   messageOutputKey,
   messageChannelOutputKey,
-  renderTopics,
   resolveOutputConfig,
   topicOutputKey,
 } from "./topicOutput";
@@ -19,8 +19,26 @@ const output: TopicOutputDescriptor = {
 };
 
 describe("topic output identity and saved settings", () => {
+  it("retains logical settings when a replacement file assigns different channel IDs", () => {
+    const input = {
+      name: "/objects",
+      schemaName: "Objects",
+      conversionOutputs: [{ converterId: "A", schemaName: "SceneUpdate" }],
+    };
+    const before = renderStreams([{ ...input, channelId: "mcap:7" }])[1]!;
+    const after = renderStreams([{ ...input, channelId: "mcap:20" }])[1]!;
+    const config = {
+      topicOutputs: { "/objects": { [before.legacyKey]: { visible: true, size: 7 } } },
+    };
+    const snapshot = JSON.stringify(config);
+    expect(after.channelId).not.toBe(before.channelId);
+    expect(after.legacyKey).toBe(before.legacyKey);
+    expect(resolveOutputConfig(config, after)).toEqual({ visible: true, size: 7 });
+    expect(JSON.stringify(config)).toBe(snapshot);
+  });
+
   it("labels native schemas directly and keeps converter names secondary unless needed", () => {
-    const outputs = renderTopics([
+    const outputs = renderStreams([
       {
         name: "/mixed",
         schemaName: "foxglove.SceneUpdate",
@@ -40,7 +58,7 @@ describe("topic output identity and saved settings", () => {
   });
 
   it("distinguishes repeated native schemas and conversions by their input channels", () => {
-    const outputs = renderTopics(
+    const outputs = renderStreams(
       ["2", "5"].map((channelId) => ({
         name: "/cloud",
         schemaName: "foxglove.PointCloud",
@@ -49,7 +67,7 @@ describe("topic output identity and saved settings", () => {
       })),
     );
     expect(outputs).toHaveLength(4);
-    expect(new Set(outputs.map((entry) => entry.name)).size).toBe(4);
+    expect(new Set(outputs.map((entry) => entry.channelId)).size).toBe(4);
     expect(outputs.map((entry) => entry.label)).toEqual([
       "foxglove.PointCloud · channel 2",
       "foxglove.SceneUpdate · channel 2",
@@ -66,7 +84,7 @@ describe("topic output identity and saved settings", () => {
   });
 
   it("names converters when they produce the same schema", () => {
-    const outputs = renderTopics([
+    const outputs = renderStreams([
       {
         name: "/input",
         schemaName: "Input",
@@ -141,7 +159,7 @@ describe("topic output identity and saved settings", () => {
   });
 
   it("enumerates same-schema converters and distinct original source schemas before messages arrive", () => {
-    const topics = renderTopics([
+    const topics = renderStreams([
       {
         name: "/objects",
         schemaName: "Objects",
@@ -153,7 +171,7 @@ describe("topic output identity and saved settings", () => {
       { name: "/objects", schemaName: "OtherObjects" },
     ]);
     expect(topics).toHaveLength(4);
-    expect(new Set(topics.map((topic) => topic.name)).size).toBe(4);
+    expect(new Set(topics.map((topic) => topic.channelId)).size).toBe(4);
     expect(topics.map((topic) => topic.topic)).toEqual(Array(4).fill("/objects"));
     const event: MessageEvent = {
       topic: "/objects",

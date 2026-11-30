@@ -21,7 +21,7 @@ const tempColor2 = new THREE.Color();
 const tempTuple4: THREE.Vector4Tuple = [0, 0, 0, 0];
 
 export type MarkerUserData = BaseUserData & {
-  topic: string;
+  streamId: string;
   marker: Marker; // The marker used for rendering
   originalMarker: Marker; // The original marker received from the topic, used for inspection
   expiresIn: bigint | undefined;
@@ -48,7 +48,7 @@ export class RenderableMarker extends Renderable<MarkerUserData> {
       pose: marker.pose,
       settingsPath: ["topics", topic],
       settings: { visible: true, frameLocked: marker.frame_locked },
-      topic,
+      streamId: topic,
       marker,
       originalMarker: marker,
       expiresIn: hasLifetime ? toNanoSec(marker.lifetime) : undefined,
@@ -65,7 +65,9 @@ export class RenderableMarker extends Renderable<MarkerUserData> {
   }
 
   public getSettings(): LayerSettingsMarker | undefined {
-    return this.renderer.getTopicSettings()[this.userData.topic] as LayerSettingsMarker | undefined;
+    return this.renderer.getTopicSettings()[this.userData.streamId] as
+      | LayerSettingsMarker
+      | undefined;
   }
 
   public override details(): Record<string, RosValue> {

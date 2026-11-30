@@ -83,7 +83,7 @@ const DEFAULT_SETTINGS: LayerSettingsPose = {
 
 export type PoseUserData = BaseUserData & {
   settings: LayerSettingsPose;
-  topic: string;
+  streamId: string;
   poseMessage: PoseStamped | PoseWithCovarianceStamped;
   originalMessage: Record<string, RosValue>;
   axis?: Axis;
@@ -137,7 +137,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
     const configTopics = this.renderer.getTopicSettings();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       const isPoseStamped = topicIsConvertibleToSchema(topic, POSE_STAMPED_DATATYPES);
       const isPoseInFrame = topicIsConvertibleToSchema(topic, POSE_IN_FRAME_DATATYPES);
       const isPoseWithCovarianceStamped = isPoseStamped
@@ -146,7 +146,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
       if (!(isPoseStamped || isPoseWithCovarianceStamped || isPoseInFrame)) {
         continue;
       }
-      const config = (configTopics[topic.name] ?? {}) as Partial<LayerSettingsPose>;
+      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsPose>;
       const type = config.type ?? DEFAULT_TYPE;
 
       const fields: SettingsTreeFields = {
@@ -204,13 +204,13 @@ export class Poses extends SceneExtension<PoseRenderable> {
       }
 
       entries.push({
-        path: ["topics", topic.name],
+        path: ["topics", topic.channelId],
         node: {
-          label: this.renderer.getTopicLabel(topic.name),
+          label: this.renderer.getTopicLabel(topic.channelId),
           icon: "Flag",
           fields,
           visible: config.visible ?? DEFAULT_SETTINGS.visible,
-          order: topic.name.toLocaleLowerCase(),
+          order: topic.topic.toLocaleLowerCase(),
           handler,
         },
       });
@@ -245,7 +245,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
     const poseMessage = normalizePoseStamped(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
     this.#addPose(
-      this.renderer.getRenderTopic(messageEvent),
+      this.renderer.getRenderStreamId(messageEvent),
       poseMessage,
       messageEvent.message,
       receiveTime,
@@ -256,7 +256,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
     const poseMessage = normalizePoseInFrameToPoseStamped(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
     this.#addPose(
-      this.renderer.getRenderTopic(messageEvent),
+      this.renderer.getRenderStreamId(messageEvent),
       poseMessage,
       messageEvent.message,
       receiveTime,
@@ -269,7 +269,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
     const poseMessage = normalizePoseWithCovarianceStamped(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
     this.#addPose(
-      this.renderer.getRenderTopic(messageEvent),
+      this.renderer.getRenderStreamId(messageEvent),
       poseMessage,
       messageEvent.message,
       receiveTime,
@@ -295,7 +295,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
         pose: makePose(),
         settingsPath: this.renderer.getSettingsPath(["topics", topic]),
         settings,
-        topic,
+        streamId: topic,
         poseMessage,
         originalMessage,
         axis: undefined,
@@ -335,7 +335,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
       renderable.userData.sphere.visible = false;
     }
 
-    const { topic, settings: prevSettings } = renderable.userData;
+    const { streamId: topic, settings: prevSettings } = renderable.userData;
     const axisOrArrowSettingsChanged =
       settings.type !== prevSettings.type ||
       settings.axisScale !== prevSettings.axisScale ||
@@ -391,7 +391,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
       if (sphereMarker) {
         if (!renderable.userData.sphere) {
           renderable.userData.sphere = new RenderableSphere(
-            renderable.userData.topic,
+            renderable.userData.streamId,
             sphereMarker,
             undefined,
             this.renderer,

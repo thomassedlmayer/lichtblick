@@ -70,16 +70,16 @@ export class FoxgloveSceneEntities extends SceneExtension<TopicEntities> {
   public override settingsNodes(): SettingsTreeEntry[] {
     const configTopics = this.renderer.getTopicSettings();
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       if (!topicIsConvertibleToSchema(topic, SCENE_UPDATE_DATATYPES)) {
         continue;
       }
-      const config = (configTopics[topic.name] ?? {}) as Partial<LayerSettingsEntity>;
+      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsEntity>;
 
       const node: SettingsTreeNodeWithActionHandler = {
-        label: this.renderer.getTopicLabel(topic.name),
+        label: this.renderer.getTopicLabel(topic.channelId),
         icon: "Shapes",
-        order: topic.name.toLocaleLowerCase(),
+        order: topic.topic.toLocaleLowerCase(),
         fields: {
           color: { label: "Color", input: "rgba", value: config.color },
           showOutlines: {
@@ -99,7 +99,7 @@ export class FoxgloveSceneEntities extends SceneExtension<TopicEntities> {
         handler: this.handleSettingsAction,
       };
 
-      entries.push({ path: ["topics", topic.name], node });
+      entries.push({ path: ["topics", topic.channelId], node });
     }
     return entries;
   }
@@ -144,7 +144,7 @@ export class FoxgloveSceneEntities extends SceneExtension<TopicEntities> {
   };
 
   #handleSceneUpdate = (messageEvent: PartialMessageEvent<SceneUpdate>): void => {
-    const topic = this.renderer.getRenderTopic(messageEvent);
+    const topic = this.renderer.getRenderStreamId(messageEvent);
     const sceneUpdates = messageEvent.message;
 
     for (const deletionMsg of sceneUpdates.deletions ?? []) {
@@ -176,7 +176,7 @@ export class FoxgloveSceneEntities extends SceneExtension<TopicEntities> {
         frameId: "",
         pose: makePose(),
         settingsPath: this.renderer.getSettingsPath(["topics", topic]),
-        topic,
+        streamId: topic,
         settings: { ...SCENE_ENTITIES_DEFAULT_SETTINGS, ...userSettings },
       });
       this.renderables.set(topic, topicEntities);

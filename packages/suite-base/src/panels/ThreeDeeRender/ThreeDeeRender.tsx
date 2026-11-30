@@ -24,6 +24,7 @@ import {
   SettingsTreeNodes,
   Subscription,
   Topic,
+  Channel,
 } from "@lichtblick/suite";
 import { AppSetting } from "@lichtblick/suite-base/AppSetting";
 import { useAnalytics } from "@lichtblick/suite-base/context/AnalyticsContext";
@@ -42,12 +43,8 @@ import {
   TRANSFORM_STAMPED_DATATYPES,
 } from "@lichtblick/suite-base/panels/ThreeDeeRender/ros";
 import ThemeProvider from "@lichtblick/suite-base/theme/ThemeProvider";
-import { convertedChannelId } from "@lichtblick/suite-base/util/channels";
-import {
-  renderTopics,
-  resolveOutputConfig,
-  topicOutputKey,
-} from "@lichtblick/suite-base/util/topicOutput";
+import { renderStreams } from "@lichtblick/suite-base/util/renderStreams";
+import { resolveOutputConfig, topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
 
 import type { IRenderer, ImageModeConfig, RendererConfig, RendererSubscription } from "./IRenderer";
 import type { Path } from "./LayerErrors";
@@ -213,6 +210,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
 
   const [colorScheme, setColorScheme] = useState<"dark" | "light" | undefined>();
   const [timezone, setTimezone] = useState<string | undefined>();
+  const [channels, setChannels] = useState<readonly Channel[] | undefined>();
   const [topics, setTopics] = useState<ReadonlyArray<Topic> | undefined>();
   const [parameters, setParameters] = useState<
     Immutable<Map<string, ParameterValue>> | undefined
@@ -370,7 +368,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
       enableFilter: true,
       focusedPath: focusedSettingsPath,
       nodes: settingsTree ?? {},
-      topicOutputs: renderer?.renderTopics.filter((output) =>
+      topicOutputs: renderer?.renderStreams.filter((output) =>
         schemaSubscriptions.has(output.schemaName),
       ),
     });
@@ -381,7 +379,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
       if (renderer == undefined) {
         return;
       }
-      const output = renderer.renderTopics.find(
+      const output = renderer.renderStreams.find(
         (entry) => entry.topic === topic && topicOutputKey(entry.topic, entry.output) === key,
       );
       if (output == undefined) {
@@ -390,8 +388,8 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
       renderer.updateConfig((draft) => {
         renderer.setTopicSettings(
           draft,
-          output.name,
-          _.merge({}, renderer.getTopicSettings()[output.name], settings),
+          output.channelId,
+          _.merge({}, renderer.getTopicSettings()[output.channelId], settings),
         );
       });
       for (const extension of renderer.sceneExtensions.values()) {
@@ -413,14 +411,17 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
   // Update the renderer's reference to `topics` when it changes
   useEffect(() => {
     if (renderer) {
-      renderer.setTopics(topics);
+      renderer.setTopics(topics, channels);
       renderRef.current.needsRender = true;
     }
-  }, [topics, renderer]);
+  }, [topics, channels, renderer]);
 
   const hasTransformTopics = useMemo(
-    () => renderTopics(topics).some((topic) => TRANSFORM_TOPIC_SCHEMAS.has(topic.schemaName)),
-    [topics],
+    () =>
+      renderStreams(topics, channels).some((topic) =>
+        TRANSFORM_TOPIC_SCHEMAS.has(topic.schemaName),
+      ),
+    [topics, channels],
   );
   const isPreloadingEnabled = config.scene.transforms?.enablePreloading === true;
   useEffect(() => {
@@ -626,6 +627,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
       // We may have new topics - since we are also watching for messages in
       // the current frame, topics may not have changed
       setTopics(renderState.topics);
+      setChannels(renderState.channels);
 
       setSharedPanelState(renderState.sharedPanelState as Shared3DPanelState);
 
@@ -643,6 +645,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     context.watch("parameters");
     context.watch("sharedPanelState");
     context.watch("topics");
+    context.watch("channels");
     context.watch("appSettings");
     context.subscribeAppSettings([AppSetting.TIMEZONE]);
   }, [context, renderer]);
@@ -655,31 +658,28 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
 
     const newSubscriptions: Subscription[] = [];
 
-    const outputs = renderTopics(topics);
+    const outputs = renderStreams(topics, channels);
     const addSubscription = (
       output: (typeof outputs)[number],
       subscription: RendererSubscription,
     ) => {
       const outputConfig = resolveOutputConfig(config, output, output.defaultConfig);
       const annotationConfig =
-        config.imageMode.annotations?.[output.name] ?? config.imageMode.annotations?.[output.topic];
+        config.imageMode.annotations?.[output.legacyKey] ??
+        config.imageMode.annotations?.[output.topic];
       const visibility =
         config.topicOutputs?.[output.topic]?.[topicOutputKey(output.topic, output.output)]
           ?.visible ??
         annotationConfig?.visible ??
         outputConfig.visible;
-      const shouldSubscribe = subscription.shouldSubscribe?.(output.name) ?? visibility === true;
+      const shouldSubscribe =
+        subscription.shouldSubscribe?.(output.channelId) ?? visibility === true;
       if (!shouldSubscribe) {
         return;
       }
       newSubscriptions.push({
         topic: output.topic,
-        channelId:
-          output.channelId == undefined
-            ? undefined
-            : output.output.kind === "converted"
-              ? convertedChannelId(output.channelId, output.output.converterId)
-              : output.channelId,
+        channelId: output.channelId,
         convertTo: output.output.kind === "converted" ? output.schemaName : undefined,
         converterId: output.output.kind === "converted" ? output.output.converterId : undefined,
         preload: subscription.preload,
@@ -707,6 +707,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     setTopicsToSubscribe((prev) => (_.isEqual(prev, newSubscriptions) ? prev : newSubscriptions));
   }, [
     topics,
+    channels,
     config.topics,
     config.topicOutputs,
     config,

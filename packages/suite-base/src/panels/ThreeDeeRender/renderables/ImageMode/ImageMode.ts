@@ -20,7 +20,6 @@ import {
   MessageEvent,
   SettingsTreeAction,
   SettingsTreeFields,
-  Topic,
 } from "@lichtblick/suite";
 import { PanelContextMenuItem } from "@lichtblick/suite-base/components/PanelContextMenu";
 import { DraggedMessagePath } from "@lichtblick/suite-base/components/PanelExtensionAdapter";
@@ -78,6 +77,7 @@ import { t3D } from "@lichtblick/suite-base/panels/ThreeDeeRender/t3D";
 import { makePose, AnyFrameId } from "@lichtblick/suite-base/panels/ThreeDeeRender/transforms";
 import { AppEvent } from "@lichtblick/suite-base/services/IAnalytics";
 import { downloadFiles } from "@lichtblick/suite-base/util/download";
+import { RenderStream } from "@lichtblick/suite-base/util/renderStreams";
 
 import { ImageModeCamera } from "./ImageModeCamera";
 import { IMessageHandler, MessageHandler, MessageRenderState } from "./MessageHandler";
@@ -156,7 +156,7 @@ export class ImageMode
       initialCanvasWidth: canvasSize.width,
       initialCanvasHeight: canvasSize.height,
       initialPixelRatio: renderer.getPixelRatio(),
-      topics: () => renderer.renderTopics,
+      topics: () => renderer.renderStreams,
       config: () => this.getImageModeSettings(),
       updateConfig: (updateHandler) => {
         renderer.updateConfig((draft) => {
@@ -168,7 +168,7 @@ export class ImageMode
       },
       labelPool: renderer.labelPool,
       messageHandler: this.messageHandler,
-      topicKey: (event) => renderer.getRenderTopic(event),
+      topicKey: (event) => renderer.getRenderStreamId(event),
       topicLabel: (key) => renderer.getTopicLabel(key),
       setOutputVisibility: (key, { visible }) => {
         renderer.saveTopicSetting(["topics", key, "visible"], visible);
@@ -216,7 +216,7 @@ export class ImageMode
   }
 
   protected initMessageHandler(config: Immutable<ConfigWithDefaults>): IMessageHandler {
-    return new MessageHandler(config, this.hud, (event) => this.renderer.getRenderTopic(event));
+    return new MessageHandler(config, this.hud, (event) => this.renderer.getRenderStreamId(event));
   }
 
   public hasModifiedView(): boolean {
@@ -372,12 +372,12 @@ export class ImageMode
    * Also auto-select a new calibration topic to match the new image topic.
    */
   #handleTopicsChanged = () => {
-    this.#annotations.handleTopicsChanged(this.renderer.renderTopics);
+    this.#annotations.handleTopicsChanged(this.renderer.renderStreams);
     if (this.getImageModeSettings().imageTopic != undefined) {
       return;
     }
 
-    const imageTopic = this.renderer.renderTopics.find((topic) =>
+    const imageTopic = this.renderer.renderStreams.find((topic) =>
       topicIsConvertibleToSchema(topic, this.supportedImageSchemas),
     );
 
@@ -391,18 +391,18 @@ export class ImageMode
   /** Sets specified image topic on the config and updates calibration topic if a match is found.
    *  Does not check that image topic is different
    **/
-  protected setImageTopic(imageTopic: Topic): void {
-    const matchingCalibrationTopic = this.#getMatchingCalibrationTopic(imageTopic.name);
+  protected setImageTopic(imageTopic: RenderStream): void {
+    const matchingCalibrationTopic = this.#getMatchingCalibrationTopic(imageTopic.topic);
     // don't want renderables shared across topics to ensure clean state for new topic
     this.#removeImageRenderable();
 
     this.renderer.updateConfig((draft) => {
-      draft.imageMode.imageTopic = imageTopic.name;
+      draft.imageMode.imageTopic = imageTopic.legacyKey;
       if (matchingCalibrationTopic != undefined) {
-        if (draft.imageMode.calibrationTopic !== matchingCalibrationTopic.name) {
+        if (draft.imageMode.calibrationTopic !== matchingCalibrationTopic.legacyKey) {
           this.#clearCameraModel();
         }
-        draft.imageMode.calibrationTopic = matchingCalibrationTopic.name;
+        draft.imageMode.calibrationTopic = matchingCalibrationTopic.legacyKey;
       }
     });
     if (matchingCalibrationTopic) {
@@ -411,15 +411,15 @@ export class ImageMode
   }
 
   /** Choose a calibration topic that best matches the given `imageTopic`. */
-  #getMatchingCalibrationTopic(imageTopic: string): Topic | undefined {
+  #getMatchingCalibrationTopic(imageTopic: string): RenderStream | undefined {
     const prefix = getTopicMatchPrefix(imageTopic);
     if (prefix == undefined) {
       return undefined;
     }
-    return this.renderer.renderTopics.find(
+    return this.renderer.renderStreams.find(
       (topic) =>
         topicIsConvertibleToSchema(topic, ALL_SUPPORTED_CALIBRATION_SCHEMAS) &&
-        topic.name.startsWith(prefix),
+        topic.topic.startsWith(prefix),
     );
   }
 
@@ -439,26 +439,30 @@ export class ImageMode
       contrast,
     } = settings;
 
-    const imageTopics = filterMap(this.renderer.renderTopics, (topic) => {
+    const imageTopics = filterMap(this.renderer.renderStreams, (topic) => {
       if (!topicIsConvertibleToSchema(topic, this.supportedImageSchemas)) {
         return;
       }
-      return { label: this.renderer.getTopicLabel(topic.name), value: topic.name };
+      return { label: this.renderer.getTopicLabel(topic.channelId), value: topic.channelId };
     });
 
     const calibrationTopics: { label: string; value: string | undefined }[] = filterMap(
-      this.renderer.renderTopics,
+      this.renderer.renderStreams,
       (topic) => {
         if (!topicIsConvertibleToSchema(topic, ALL_SUPPORTED_CALIBRATION_SCHEMAS)) {
           return;
         }
-        return { label: this.renderer.getTopicLabel(topic.name), value: topic.name };
+        return { label: this.renderer.getTopicLabel(topic.channelId), value: topic.channelId };
       },
     );
 
     // Sort calibration topics with prefixes matching the image topic to the top.
     if (imageTopicName) {
-      sortPrefixMatchesToFront(calibrationTopics, imageTopicName, (option) => option.label);
+      sortPrefixMatchesToFront(
+        calibrationTopics,
+        this.renderer.getStreamTopic(imageTopicName),
+        (option) => option.label,
+      );
     }
 
     // add unselected camera calibration option
@@ -570,7 +574,7 @@ export class ImageMode
 
     const imageTopic =
       imageTopicName != undefined
-        ? this.renderer.renderTopics.find((topic) => topic.name === imageTopicName)
+        ? this.renderer.renderStreams.find((topic) => topic.channelId === imageTopicName)
         : undefined;
     const isRawImageTopic =
       imageTopic != undefined &&
@@ -595,13 +599,13 @@ export class ImageMode
       Object.assign(fields, colorModeFields);
     }
 
-    const imageOutputNodes: SettingsTreeEntry[] = this.renderer.renderTopics
+    const imageOutputNodes: SettingsTreeEntry[] = this.renderer.renderStreams
       .filter((output) => this.supportedImageSchemas.has(output.schemaName))
       .map((output) => ({
-        path: ["topics", output.name],
+        path: ["topics", output.channelId],
         node: {
           label: output.label,
-          visible: imageTopicName === output.name,
+          visible: imageTopicName === output.channelId,
           fields: {},
           handler: (action: SettingsTreeAction) => {
             if (action.action !== "update") {
@@ -611,20 +615,20 @@ export class ImageMode
             if (action.payload.path[2] === "visible") {
               if (
                 action.payload.value === true ||
-                this.getImageModeSettings().imageTopic === output.name
+                this.getImageModeSettings().imageTopic === output.channelId
               ) {
                 this.handleSettingsAction({
                   action: "update",
                   payload: {
                     path: ["imageMode", "imageTopic"],
                     input: "select",
-                    value: action.payload.value === true ? output.name : undefined,
+                    value: action.payload.value === true ? output.channelId : undefined,
                   },
                 });
               }
               return;
             }
-            if (this.getImageModeSettings().imageTopic === output.name) {
+            if (this.getImageModeSettings().imageTopic === output.channelId) {
               this.handleSettingsAction({
                 ...action,
                 payload: {
@@ -665,18 +669,23 @@ export class ImageMode
     }
 
     const prevImageModeConfig = this.getImageModeSettings();
-    const selectedOutput = this.renderer.renderTopics.find(
-      (output) => output.name === prevImageModeConfig.imageTopic,
+    const selectedOutput = this.renderer.renderStreams.find(
+      (output) => output.channelId === prevImageModeConfig.imageTopic,
     );
     if (
       selectedOutput != undefined &&
       (selectedOutput.output.kind === "converted" ||
-        selectedOutput.name !== selectedOutput.topic) &&
+        selectedOutput.legacyKey !== selectedOutput.topic) &&
       !["imageTopic", "calibrationTopic", "synchronize"].includes(path[1] ?? "")
     ) {
-      this.saveSetting(["topics", selectedOutput.name, ...path.slice(1)], value);
+      this.saveSetting(["topics", selectedOutput.channelId, ...path.slice(1)], value);
     } else {
-      this.saveSetting(path, value);
+      const selection =
+        typeof value === "string" && ["imageTopic", "calibrationTopic"].includes(path[1] ?? "")
+          ? (this.renderer.renderStreams.find((stream) => stream.channelId === value)?.legacyKey ??
+            value)
+          : value;
+      this.saveSetting(path, selection);
     }
     const config = this.getImageModeSettings();
 
@@ -702,8 +711,8 @@ export class ImageMode
       this.#removeImageRenderable();
     }
     if (imageTopicChanged && config.imageTopic != undefined) {
-      const imageTopic = this.renderer.renderTopics.find(
-        (topic) => topic.name === config.imageTopic,
+      const imageTopic = this.renderer.renderStreams.find(
+        (topic) => topic.channelId === config.imageTopic,
       );
       if (imageTopic) {
         this.setImageTopic(imageTopic);
@@ -814,7 +823,7 @@ export class ImageMode
   };
 
   #handleImageChange = (messageEvent: PartialMessageEvent<AnyImage>, image: AnyImage): void => {
-    const topic = this.renderer.getRenderTopic(messageEvent);
+    const topic = this.renderer.getRenderStreamId(messageEvent);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
     const frameId = "header" in image ? image.header.frame_id : image.frame_id;
 
@@ -904,7 +913,7 @@ export class ImageMode
       frameId: this.renderer.normalizeFrameId(frameId),
       pose: makePose(),
       settingsPath: IMAGE_TOPIC_PATH,
-      topic: topicName,
+      streamId: topicName,
       settings: userSettings,
       cameraInfo: undefined,
       cameraModel: undefined,
@@ -970,11 +979,12 @@ export class ImageMode
     const annotations: Record<string, { visible?: boolean } | undefined> = {
       ...config.annotations,
     };
-    for (const output of this.renderer.renderTopics) {
-      annotations[output.name] = {
+    for (const output of this.renderer.renderStreams) {
+      annotations[output.channelId] = {
         ...annotations[output.topic],
-        ...annotations[output.name],
-        ...this.renderer.getTopicSettings()[output.name],
+        ...annotations[output.legacyKey],
+        ...annotations[output.channelId],
+        ...this.renderer.getTopicSettings()[output.channelId],
       };
     }
     config.annotations = annotations;
@@ -1149,7 +1159,7 @@ export class ImageMode
         // name the image the same name as the topic
         // note: the / characters in the file name will be replaced with _ by the browser
         // remove any leading / so the image name doesn't start with _
-        const topicName = topic.replace(/^\/+/, "");
+        const topicName = (topic ?? "image").replace(/^\/+/, "");
         const fileName = `${topicName}-${stamp.sec}-${stamp.nsec}`;
         this.renderer.analytics?.logEvent(AppEvent.IMAGE_DOWNLOAD);
         if (this.renderer.testOptions.onDownloadImage) {

@@ -68,7 +68,7 @@ const DEFAULT_SETTINGS: LayerSettingsCameraInfo = {
 
 export type CameraInfoUserData = BaseUserData & {
   settings: LayerSettingsCameraInfo;
-  topic: string;
+  streamId: string;
   cameraInfo: CameraInfo | undefined;
   originalMessage: Record<string, RosValue> | undefined;
   cameraModel: ICameraModel | undefined;
@@ -115,7 +115,7 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
     const configTopics = this.renderer.getTopicSettings();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       if (
         !(
           topicIsConvertibleToSchema(topic, ROS_CAMERA_INFO_DATATYPES) ||
@@ -124,7 +124,7 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
       ) {
         continue;
       }
-      const config = (configTopics[topic.name] ?? {}) as Partial<LayerSettingsCameraInfo>;
+      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsCameraInfo>;
 
       const fields: SettingsTreeFields = {
         distance: {
@@ -154,13 +154,13 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
       };
 
       entries.push({
-        path: ["topics", topic.name],
+        path: ["topics", topic.channelId],
         node: {
           icon: "Camera",
           fields,
           visible: config.visible ?? DEFAULT_SETTINGS.visible,
           handler,
-          order: topic.name.toLocaleLowerCase(),
+          order: topic.topic.toLocaleLowerCase(),
         },
       });
     }
@@ -196,7 +196,7 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
   #handleCameraInfo = (
     messageEvent: PartialMessageEvent<IncomingCameraInfo | CameraCalibration>,
   ): void => {
-    const topic = this.renderer.getRenderTopic(messageEvent);
+    const topic = this.renderer.getRenderStreamId(messageEvent);
     const cameraInfo = normalizeCameraInfo(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
 
@@ -216,7 +216,7 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
         pose: makePose(),
         settingsPath: this.renderer.getSettingsPath(["topics", topic]),
         settings,
-        topic,
+        streamId: topic,
         cameraInfo: undefined,
         originalMessage: undefined,
         cameraModel: undefined,
@@ -250,7 +250,7 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
       newSettings.distance === prevSettings.distance &&
       newSettings.planarProjectionFactor === prevSettings.planarProjectionFactor &&
       newSettings.width === prevSettings.width;
-    const topic = renderable.userData.topic;
+    const topic = renderable.userData.streamId;
 
     renderable.userData.receiveTime = receiveTime;
     renderable.userData.messageTime = toNanoSec(cameraInfo.header.stamp);

@@ -50,7 +50,7 @@ type NormalizedLaserScan = {
 
 type LaserScanHistoryUserData = BaseUserData & {
   settings: LayerSettingsLaserScan;
-  topic: string;
+  streamId: string;
   latestLaserScan: NormalizedLaserScan;
   latestOriginalMessage: Record<string, RosValue> | undefined;
 };
@@ -158,7 +158,7 @@ class LaserScanHistoryRenderable extends Renderable<LaserScanHistoryUserData> {
         pose: userData.latestLaserScan.pose,
         settingsPath: [], //unused
         settings: { visible: true }, //unused
-        topic,
+        streamId: topic,
         laserScan: userData.latestLaserScan,
         originalMessage: userData.latestOriginalMessage,
       },
@@ -211,7 +211,7 @@ class LaserScanHistoryRenderable extends Renderable<LaserScanHistoryUserData> {
       return;
     }
 
-    const topic = this.userData.topic;
+    const topic = this.userData.streamId;
     const pointsHistory = this.#pointsHistory;
     const isDecay = settings.decayTime > 0;
     if (isDecay) {
@@ -226,7 +226,7 @@ class LaserScanHistoryRenderable extends Renderable<LaserScanHistoryUserData> {
           pose: laserScan.pose,
           settingsPath: [], //unused
           settings: { visible: true }, //unused
-          topic,
+          streamId: topic,
           laserScan,
           originalMessage,
         },
@@ -349,7 +349,7 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
     if (msgs.length === 0) {
       return msgs;
     }
-    const msgsByTopic = _.groupBy(msgs, (msg) => this.renderer.getRenderTopic(msg));
+    const msgsByTopic = _.groupBy(msgs, (msg) => this.renderer.getRenderStreamId(msg));
     const finalQueue: MessageEvent<T>[] = [];
     for (const topic in msgsByTopic) {
       const topicMsgs = msgsByTopic[topic]!;
@@ -371,12 +371,12 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
     const configTopics = this.renderer.getTopicSettings();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       const isLaserScan = topicIsConvertibleToSchema(topic, ALL_LASERSCAN_DATATYPES);
       if (!isLaserScan) {
         continue;
       }
-      const config = (configTopics[topic.name] ?? {}) as Partial<LayerSettingsLaserScan>;
+      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsLaserScan>;
       const messageFields = LASERSCAN_FIELDS;
       const node: SettingsTreeNodeWithActionHandler = pointSettingsNode(
         topic,
@@ -385,7 +385,7 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
       );
       node.handler = handler;
       node.icon = "Radar";
-      entries.push({ path: ["topics", topic.name], node });
+      entries.push({ path: ["topics", topic.channelId], node });
     }
     return entries;
   }
@@ -438,7 +438,7 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
   #handleLaserScan = (
     messageEvent: PartialMessageEvent<RosLaserScan | FoxgloveLaserScan>,
   ): void => {
-    const topic = this.renderer.getRenderTopic(messageEvent);
+    const topic = this.renderer.getRenderStreamId(messageEvent);
     const laserScan =
       "header" in messageEvent.message
         ? normalizeRosLaserScan(messageEvent.message)
@@ -474,7 +474,7 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
         pose: laserScan.pose,
         settingsPath: this.renderer.getSettingsPath(["topics", topic]),
         settings,
-        topic,
+        streamId: topic,
         latestLaserScan: laserScan,
         latestOriginalMessage: messageEvent.message as RosObject,
       });
@@ -672,7 +672,7 @@ function invalidLaserScanError(
   renderable: LaserScanHistoryRenderable,
   message: string,
 ): void {
-  renderer.settings.errors.addToTopic(renderable.userData.topic, INVALID_LASERSCAN, message);
+  renderer.settings.errors.addToTopic(renderable.userData.streamId, INVALID_LASERSCAN, message);
   renderable.invalidateLastEntry();
 }
 

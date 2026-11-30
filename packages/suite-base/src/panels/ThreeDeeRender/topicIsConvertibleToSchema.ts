@@ -12,7 +12,7 @@ import { Topic } from "@lichtblick/suite";
  * as the original schema or one of the `convertibleTo` schemas.
  */
 export function topicIsConvertibleToSchema(
-  topic: Topic,
+  topic: Pick<Topic, "schemaName" | "convertibleTo">,
   supportedSchemaNames: Set<string>,
 ): boolean {
   return (

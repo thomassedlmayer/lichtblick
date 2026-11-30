@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2023-2026 Bayerische Motoren Werke Aktiengesellschaft (BMW AG)<lichtblick@bmwgroup.com>
 // SPDX-License-Identifier: MPL-2.0
 
-import { Channel, Immutable, MessageEvent, Subscription } from "@lichtblick/suite";
+import {
+  Channel,
+  Immutable,
+  MessageEvent,
+  Subscription,
+  Topic as ExtensionTopic,
+} from "@lichtblick/suite";
 import { Topic } from "@lichtblick/suite-base/players/types";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
 import { getConverterId } from "@lichtblick/suite-base/util/topicOutput";
@@ -21,34 +27,56 @@ export function convertedChannelId(inputChannelId: string, converterId: string):
   return JSON.stringify(["converted", inputChannelId, converterId])!;
 }
 
+/** Logical identity for renderer events from hosts that omit channel IDs. */
+export function logicalOutputChannelId(
+  event: Pick<MessageEvent, "topic" | "schemaName" | "output">,
+): string {
+  return event.output?.kind === "converted"
+    ? convertedChannelId(
+        nativeChannelId(event.topic, event.output.sourceSchemaName),
+        event.output.converterId,
+      )
+    : nativeChannelId(event.topic, event.schemaName);
+}
+
+/** Channel discovery from the conversion metadata advertised to panels. */
+export function advertisedChannels(topics: readonly ExtensionTopic[]): Channel[] {
+  return topics.flatMap((topic) => {
+    const id = topic.channelId ?? nativeChannelId(topic.name, topic.schemaName);
+    return [
+      { id, topic: topic.name, schemaName: topic.schemaName, source: { kind: "native" as const } },
+      ...(topic.conversionOutputs ?? []).map((output) => ({
+        id: convertedChannelId(id, output.converterId),
+        topic: topic.name,
+        schemaName: output.schemaName,
+        source: { kind: "converted" as const, inputChannelId: id, converterId: output.converterId },
+      })),
+    ];
+  });
+}
+
 export function channelCatalog(
   topics: readonly Topic[],
   converters: readonly InstalledMessageConverter[] = [],
 ): Channel[] {
-  const channels = new Map<string, Channel>();
-  for (const topic of topics) {
-    const id = topic.channelId ?? nativeChannelId(topic.name, topic.schemaName);
-    channels.set(JSON.stringify([topic.name, id])!, {
-      id,
-      topic: topic.name,
+  const channels = advertisedChannels(
+    topics.map((topic) => ({
+      name: topic.name,
       schemaName: topic.schemaName ?? "",
-      source: { kind: "native" },
-    });
-    for (const converter of converters) {
-      if (converter.fromSchemaName !== topic.schemaName) {
-        continue;
-      }
-      const converterId = getConverterId(converter);
-      const outputId = convertedChannelId(id, converterId);
-      channels.set(JSON.stringify([topic.name, outputId])!, {
-        id: outputId,
-        topic: topic.name,
-        schemaName: converter.toSchemaName,
-        source: { kind: "converted", inputChannelId: id, converterId },
-      });
-    }
-  }
-  return [...channels.values()];
+      channelId: topic.channelId,
+      conversionOutputs: converters
+        .filter((converter) => converter.fromSchemaName === topic.schemaName)
+        .map((converter) => ({
+          converterId: getConverterId(converter),
+          schemaName: converter.toSchemaName,
+        })),
+    })),
+  );
+  return [
+    ...new Map(
+      channels.map((channel) => [JSON.stringify([channel.topic, channel.id]), channel]),
+    ).values(),
+  ];
 }
 
 /** Resolve virtual selections to native input subscriptions. Unknown IDs never fall back. */

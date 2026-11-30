@@ -27,7 +27,7 @@ import {
   WAITING_FOR_SYNC_EMPTY_HUD_ITEM,
   WAITING_FOR_SYNC_NOTICE_HUD_ITEM,
 } from "@lichtblick/suite-base/panels/ThreeDeeRender/renderables/ImageMode/MessageHandler";
-import { messageOutputKey } from "@lichtblick/suite-base/util/topicOutput";
+import { messageChannelId } from "@lichtblick/suite-base/util/channels";
 
 import { PartialMessageEvent } from "../../SceneExtension";
 
@@ -51,7 +51,7 @@ describe("MessageHandler: synchronized = false", () => {
     const handler = new MessageHandler(
       { synchronize: false },
       new HUDItemManager(() => {}),
-      messageOutputKey,
+      messageChannelId,
     );
     const base = wrapInMessageEvent<ImageAnnotations>(
       "/annotations",
@@ -61,18 +61,20 @@ describe("MessageHandler: synchronized = false", () => {
     ) as MessageEvent<ImageAnnotations>;
     const a = {
       ...base,
+      channelId: "opaque-A",
       output: { kind: "converted" as const, sourceSchemaName: "Objects", converterId: "A" },
     };
     const b = {
       ...base,
+      channelId: "opaque-B",
       output: { kind: "converted" as const, sourceSchemaName: "Objects", converterId: "B" },
     };
     handler.handleAnnotations(a);
     handler.handleAnnotations(b);
     const state = handler.getRenderStateAndUpdateHUD();
     expect(state.annotationsByTopic?.size).toBe(2);
-    expect(state.annotationsByTopic?.get(messageOutputKey(a))?.originalMessage).toBe(a);
-    expect(state.annotationsByTopic?.get(messageOutputKey(b))?.originalMessage).toBe(b);
+    expect(state.annotationsByTopic?.get(messageChannelId(a))?.originalMessage).toBe(a);
+    expect(state.annotationsByTopic?.get(messageChannelId(b))?.originalMessage).toBe(b);
   });
 
   it("should return an empty state if no messages are handled", () => {
@@ -296,6 +298,34 @@ describe("MessageHandler: synchronized = false", () => {
 });
 
 describe("MessageHandler: synchronized = true", () => {
+  it("waits for each selected annotation channel when their topic and schema match", () => {
+    const handler = new MessageHandler(
+      { synchronize: true, annotations: { A: { visible: true }, B: { visible: true } } },
+      new HUDItemManager(() => {}),
+      messageChannelId,
+    );
+    handler.setAvailableAnnotationTopics(["A", "B"]);
+    const image = wrapInMessageEvent<RawImage>("/camera", "foxglove.RawImage", 0n, {
+      timestamp: fromNanoSec(2n),
+    });
+    const base = wrapInMessageEvent<ImageAnnotations>(
+      "/camera",
+      "foxglove.ImageAnnotations",
+      0n,
+      createCircleAnnotations([2n]),
+    ) as MessageEvent<ImageAnnotations>;
+    const a = { ...base, channelId: "A" };
+    const b = { ...base, channelId: "B" };
+    handler.handleRawImage(image);
+    handler.handleAnnotations(a);
+    expect(handler.getRenderStateAndUpdateHUD().image).toBeUndefined();
+    handler.handleAnnotations(b);
+    const state = handler.getRenderStateAndUpdateHUD();
+    expect(state.image).toMatchObject(image);
+    expect(state.annotationsByTopic?.get("A")?.originalMessage).toBe(a);
+    expect(state.annotationsByTopic?.get("B")?.originalMessage).toBe(b);
+  });
+
   it("handles and shows camera info in state", () => {
     const hud = new HUDItemManager(() => {});
     const messageHandler = new MessageHandler(

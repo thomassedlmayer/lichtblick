@@ -183,12 +183,12 @@ export class Images extends SceneExtension<ImageRenderable> {
    */
   #handleTopicsChanged = () => {
     this.#cameraInfoTopics = new Set();
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       if (
         topicIsConvertibleToSchema(topic, CAMERA_INFO_DATATYPES) ||
         topicIsConvertibleToSchema(topic, CAMERA_CALIBRATION_DATATYPES)
       ) {
-        this.#cameraInfoTopics.add(topic.name);
+        this.#cameraInfoTopics.add(topic.channelId);
       }
     }
   };
@@ -197,11 +197,11 @@ export class Images extends SceneExtension<ImageRenderable> {
     const configTopics = this.renderer.getTopicSettings();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       if (!topicIsConvertibleToSchema(topic, this.supportedImageSchemas)) {
         continue;
       }
-      const imageTopic = topic.name;
+      const imageTopic = topic.channelId;
       const config = (configTopics[imageTopic] ?? {}) as Partial<LayerSettingsImage>;
 
       // Build a list of all matching CameraInfo topics
@@ -210,7 +210,7 @@ export class Images extends SceneExtension<ImageRenderable> {
         value: topicName,
       }));
       cameraInfoOptions.sort();
-      sortPrefixMatchesToFront(cameraInfoOptions, imageTopic, (option) => option.value);
+      sortPrefixMatchesToFront(cameraInfoOptions, topic.topic, (option) => option.label);
 
       const fields: SettingsTreeFields = {
         cameraInfoTopic: {
@@ -266,13 +266,25 @@ export class Images extends SceneExtension<ImageRenderable> {
     const imageTopic = path[1]!;
     const prevSettings = (this.renderer.getTopicSettings()[imageTopic] ??
       {}) as Partial<LayerSettingsImage>;
-    const prevCameraInfoTopic = prevSettings.cameraInfoTopic;
+    const calibrationSchemas = new Set([...CAMERA_INFO_DATATYPES, ...CAMERA_CALIBRATION_DATATYPES]);
+    const prevCameraInfoTopic = this.renderer.resolveTopicOutput(
+      prevSettings.cameraInfoTopic,
+      calibrationSchemas,
+    );
 
-    this.saveSetting(path, action.payload.value);
+    const value =
+      path[2] === "cameraInfoTopic" && typeof action.payload.value === "string"
+        ? (this.renderer.renderStreams.find((stream) => stream.channelId === action.payload.value)
+            ?.legacyKey ?? action.payload.value)
+        : action.payload.value;
+    this.saveSetting(path, value);
 
     const settings = (this.renderer.getTopicSettings()[imageTopic] ??
       {}) as Partial<LayerSettingsImage>;
-    const cameraInfoTopic = settings.cameraInfoTopic;
+    const cameraInfoTopic = this.renderer.resolveTopicOutput(
+      settings.cameraInfoTopic,
+      calibrationSchemas,
+    );
 
     // Add this camera_info_topic -> image_topic mapping
     if (cameraInfoTopic !== prevCameraInfoTopic && cameraInfoTopic != undefined) {
@@ -284,7 +296,7 @@ export class Images extends SceneExtension<ImageRenderable> {
       return;
     }
 
-    renderable.setSettings({ ...IMAGE_RENDERABLE_DEFAULT_SETTINGS, ...settings });
+    renderable.setSettings({ ...IMAGE_RENDERABLE_DEFAULT_SETTINGS, ...settings, cameraInfoTopic });
 
     // The camera info topic changed for our renderable
     // Remove the previous camera_info_topic -> image_topic mapping
@@ -303,7 +315,7 @@ export class Images extends SceneExtension<ImageRenderable> {
       this.renderer.settings.errors.addToTopic(
         imageTopic,
         NO_CAMERA_INFO_ERR,
-        `No CameraInfo received on ${cameraInfoTopic}`,
+        `No CameraInfo received on ${this.renderer.getTopicLabel(cameraInfoTopic)}`,
       );
       return;
     }
@@ -318,7 +330,10 @@ export class Images extends SceneExtension<ImageRenderable> {
     for (const topicConfig of Object.values(this.renderer.getTopicSettings())) {
       const maybeImageConfig = topicConfig as Partial<LayerSettingsImage>;
       if (
-        maybeImageConfig.cameraInfoTopic === cameraInfoTopic &&
+        this.renderer.resolveTopicOutput(
+          maybeImageConfig.cameraInfoTopic,
+          new Set([...CAMERA_INFO_DATATYPES, ...CAMERA_CALIBRATION_DATATYPES]),
+        ) === cameraInfoTopic &&
         maybeImageConfig.visible === true
       ) {
         return true;
@@ -349,7 +364,7 @@ export class Images extends SceneExtension<ImageRenderable> {
   };
 
   protected handleImage = (messageEvent: PartialMessageEvent<AnyImage>, image: AnyImage): void => {
-    const imageTopic = this.renderer.getRenderTopic(messageEvent);
+    const imageTopic = this.renderer.getRenderStreamId(messageEvent);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
     const frameId = "header" in image ? image.header.frame_id : image.frame_id;
 
@@ -364,11 +379,11 @@ export class Images extends SceneExtension<ImageRenderable> {
       new Set([...CAMERA_INFO_DATATYPES, ...CAMERA_CALIBRATION_DATATYPES]),
     );
     if (settings.cameraInfoTopic == undefined) {
-      const prefix = getTopicMatchPrefix(this.renderer.getSourceTopic(imageTopic));
+      const prefix = getTopicMatchPrefix(this.renderer.getStreamTopic(imageTopic));
       const newCameraInfoTopic =
         prefix != undefined
           ? filterMap(this.#cameraInfoTopics, (topic) =>
-              this.renderer.getSourceTopic(topic).startsWith(prefix) ? topic : undefined,
+              this.renderer.getStreamTopic(topic).startsWith(prefix) ? topic : undefined,
             ).sort()[0]
           : undefined;
       settings.cameraInfoTopic = newCameraInfoTopic;
@@ -392,7 +407,9 @@ export class Images extends SceneExtension<ImageRenderable> {
       // Update user settings with the newly selected CameraInfo topic
       this.renderer.updateConfig((draft) => {
         const updatedUserSettings = { ...settings };
-        updatedUserSettings.cameraInfoTopic = newCameraInfoTopic;
+        updatedUserSettings.cameraInfoTopic =
+          this.renderer.renderStreams.find((stream) => stream.channelId === newCameraInfoTopic)
+            ?.legacyKey ?? newCameraInfoTopic;
         this.renderer.setTopicSettings(draft, imageTopic, updatedUserSettings);
       });
       this.updateSettingsTree();
@@ -418,12 +435,12 @@ export class Images extends SceneExtension<ImageRenderable> {
     // Store the last camera info on each topic, when processing an image message we'll look up
     // the camera info by the info topic configured for the image
     const cameraInfo = normalizeCameraInfo(messageEvent.message);
-    this.#cameraInfoByTopic.set(this.renderer.getRenderTopic(messageEvent), cameraInfo);
+    this.#cameraInfoByTopic.set(this.renderer.getRenderStreamId(messageEvent), cameraInfo);
 
     // Look up any image topics assigned to our camera info topic and determine if we need to update
     // those renderables since we now have a camera info whereas we may not have previously
     const imageTopics =
-      this.#cameraInfoToImageTopics.get(this.renderer.getRenderTopic(messageEvent)) ?? [];
+      this.#cameraInfoToImageTopics.get(this.renderer.getRenderStreamId(messageEvent)) ?? [];
     for (const imageTopic of imageTopics) {
       const renderable = this.renderables.get(imageTopic);
       if (!renderable) {
@@ -434,7 +451,7 @@ export class Images extends SceneExtension<ImageRenderable> {
       const settings = renderable.userData.settings;
       if (
         !settings.cameraInfoTopic ||
-        settings.cameraInfoTopic !== this.renderer.getRenderTopic(messageEvent)
+        settings.cameraInfoTopic !== this.renderer.getRenderStreamId(messageEvent)
       ) {
         continue;
       }
@@ -460,7 +477,7 @@ export class Images extends SceneExtension<ImageRenderable> {
       return;
     }
 
-    const imageTopic = renderable.userData.topic;
+    const imageTopic = renderable.userData.streamId;
 
     try {
       const cameraModel = selectCameraModel(newCameraInfo, this.customCameraModels);
@@ -497,7 +514,7 @@ export class Images extends SceneExtension<ImageRenderable> {
       frameId: this.renderer.normalizeFrameId(frameId),
       pose: makePose(),
       settingsPath: this.renderer.getSettingsPath(["topics", imageTopic]),
-      topic: imageTopic,
+      streamId: imageTopic,
       settings: { ...IMAGE_RENDERABLE_DEFAULT_SETTINGS, ...userSettings },
       cameraInfo: undefined,
       cameraModel: undefined,

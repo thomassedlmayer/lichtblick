@@ -269,10 +269,10 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
     };
 
     // /robot_description topic entry
-    for (const topic of this.renderer.renderTopics.filter(
+    for (const topic of this.renderer.renderStreams.filter(
       (output) => output.topic === TOPIC_NAME && URDF_TOPIC_SCHEMAS.has(output.schemaName),
     )) {
-      const config = (this.renderer.getTopicSettings()[topic.name] ??
+      const config = (this.renderer.getTopicSettings()[topic.channelId] ??
         {}) as Partial<LayerSettingsUrdf>;
       const fields: SettingsTreeFields = {
         displayMode: {
@@ -285,7 +285,7 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
         },
       };
       entries.push({
-        path: ["topics", topic.name],
+        path: ["topics", topic.channelId],
         node: {
           label: topic.label,
           icon: "PrecisionManufacturing",
@@ -293,7 +293,7 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
           visible: config.visible ?? DEFAULT_SETTINGS.visible,
           handler: this.#handleTopicSettingsAction,
           children: urdfChildren(
-            this.#transformsByInstanceId.get(topic.name),
+            this.#transformsByInstanceId.get(topic.channelId),
             this.renderer.transformTree,
             this.#jointStates,
           ),
@@ -391,8 +391,8 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
                   label: "Topic",
                   input: "autocomplete",
                   value: config.topic ?? DEFAULT_CUSTOM_SETTINGS.topic,
-                  items: filterMap(this.renderer.renderTopics, (_topic) =>
-                    URDF_TOPIC_SCHEMAS.has(_topic.schemaName) ? _topic.name : undefined,
+                  items: filterMap(this.renderer.renderStreams, (_topic) =>
+                    URDF_TOPIC_SCHEMAS.has(_topic.schemaName) ? _topic.topic : undefined,
                   ),
                 }
               : undefined,
@@ -636,8 +636,8 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
       } else if (field === "sourceType") {
         const sourceType = action.payload.value as LayerSettingsCustomUrdf["sourceType"];
         if (sourceType === "topic") {
-          urdf = renderable?.userData.topic
-            ? this.#urdfsByTopic.get(renderable.userData.topic)
+          urdf = renderable?.userData.streamId
+            ? this.#urdfsByTopic.get(renderable.userData.streamId)
             : undefined;
         } else if (sourceType === "param") {
           urdf = renderable?.userData.parameter
@@ -657,20 +657,23 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
   };
 
   #handleRobotDescription = (messageEvent: PartialMessageEvent<{ data: string }>): void => {
-    const topic = this.renderer.getRenderTopic(messageEvent);
+    const topic = this.renderer.getRenderStreamId(messageEvent);
     const robotDescription = messageEvent.message.data;
     if (typeof robotDescription !== "string") {
       return;
     }
     this.#urdfsByTopic.set(topic, robotDescription);
+    this.#urdfsByTopic.set(messageEvent.topic, robotDescription);
 
-    if (this.renderer.getSourceTopic(topic) === TOPIC_NAME) {
+    if (this.renderer.getStreamTopic(topic) === TOPIC_NAME) {
       this.#loadUrdf({ instanceId: topic, urdf: robotDescription });
     }
 
     // Update custom layer URDFs that subscribe to this topic.
     const subscribedInstanceIds = filterMap(this.renderables, ([instanceId, renderable]) =>
-      renderable.userData.sourceType === "topic" && renderable.userData.topic === topic
+      renderable.userData.sourceType === "topic" &&
+      (renderable.userData.streamId === topic ||
+        renderable.userData.topic === this.renderer.getStreamTopic(topic))
         ? instanceId
         : undefined,
     );
@@ -682,7 +685,9 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
   #shouldSubscribe = (topic: string): boolean => {
     return Array.from(this.renderables.values()).some(
       (renderable) =>
-        renderable.userData.sourceType === "topic" && renderable.userData.topic === topic,
+        renderable.userData.sourceType === "topic" &&
+        (renderable.userData.streamId === topic ||
+          renderable.userData.topic === this.renderer.getStreamTopic(topic)),
     );
   };
 
@@ -786,7 +791,7 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
 
   #getCurrentSettings(instanceId: string) {
     const isTopicOrParam =
-      this.renderer.getSourceTopic(instanceId) === TOPIC_NAME || instanceId === PARAM_KEY;
+      this.renderer.getStreamTopic(instanceId) === TOPIC_NAME || instanceId === PARAM_KEY;
     const baseSettings = isTopicOrParam ? DEFAULT_SETTINGS : DEFAULT_CUSTOM_SETTINGS;
     const userSettings = isTopicOrParam
       ? this.renderer.getTopicSettings()[instanceId]
@@ -815,7 +820,7 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
     this.updateSettingsTree();
 
     const isTopicOrParam =
-      this.renderer.getSourceTopic(instanceId) === TOPIC_NAME || instanceId === PARAM_KEY;
+      this.renderer.getStreamTopic(instanceId) === TOPIC_NAME || instanceId === PARAM_KEY;
     const frameId = this.renderer.fixedFrameId ?? ""; // Unused
     const settingsPath = isTopicOrParam
       ? this.renderer.getSettingsPath(["topics", instanceId])
@@ -852,7 +857,7 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
         settingsPath,
         settings,
         sourceType,
-        topic,
+        streamId: topic,
         parameter,
       });
       this.add(renderable);
@@ -861,7 +866,9 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
 
     renderable.userData.urdf = urdf;
     renderable.userData.sourceType = sourceType;
-    renderable.userData.topic = topic;
+    renderable.userData.streamId = topic;
+    renderable.userData.topic =
+      topic == undefined ? undefined : this.renderer.getStreamTopic(topic);
     renderable.userData.parameter = parameter;
     renderable.userData.settings = settings;
     renderable.userData.fetching = undefined;
@@ -1001,7 +1008,7 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
 
     // Import all transforms from the URDF into the scene
     const isTopicOrParam =
-      this.renderer.getSourceTopic(instanceId) === TOPIC_NAME || instanceId === PARAM_KEY;
+      this.renderer.getStreamTopic(instanceId) === TOPIC_NAME || instanceId === PARAM_KEY;
     const settingsPath = isTopicOrParam
       ? this.renderer.getSettingsPath(["topics", instanceId])
       : ["layers", instanceId];

@@ -70,7 +70,7 @@ const DEFAULT_SETTINGS: LayerSettingsOccupancyGrid = {
 
 export type OccupancyGridUserData = BaseUserData & {
   settings: LayerSettingsOccupancyGrid;
-  topic: string;
+  streamId: string;
   occupancyGrid: OccupancyGrid;
   mesh: THREE.Mesh;
   texture: THREE.DataTexture;
@@ -110,12 +110,12 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
     const configTopics = this.renderer.getTopicSettings();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       if (!topicIsConvertibleToSchema(topic, OCCUPANCY_GRID_DATATYPES)) {
         continue;
       }
 
-      const configWithDefaults = { ...DEFAULT_SETTINGS, ...configTopics[topic.name] };
+      const configWithDefaults = { ...DEFAULT_SETTINGS, ...configTopics[topic.channelId] };
 
       let fields: SettingsTreeFields = {
         colorMode: {
@@ -183,13 +183,13 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
       };
 
       entries.push({
-        path: ["topics", topic.name],
+        path: ["topics", topic.channelId],
         node: {
-          label: this.renderer.getTopicLabel(topic.name),
+          label: this.renderer.getTopicLabel(topic.channelId),
           icon: "Cells",
           fields,
           visible: configWithDefaults.visible,
-          order: topic.name.toLocaleLowerCase(),
+          order: topic.topic.toLocaleLowerCase(),
           handler,
         },
       });
@@ -230,7 +230,7 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
   };
 
   #handleOccupancyGrid = (messageEvent: PartialMessageEvent<OccupancyGrid>): void => {
-    const topic = this.renderer.getRenderTopic(messageEvent);
+    const topic = this.renderer.getRenderStreamId(messageEvent);
     const occupancyGrid = normalizeOccupancyGrid(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
 
@@ -257,7 +257,7 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
         pose: occupancyGrid.info.origin,
         settingsPath: this.renderer.getSettingsPath(["topics", topic]),
         settings,
-        topic,
+        streamId: topic,
         occupancyGrid,
         mesh,
         texture,
@@ -321,7 +321,11 @@ function invalidOccupancyGridError(
   renderable: OccupancyGridRenderable,
   message: string,
 ): void {
-  renderer.settings.errors.addToTopic(renderable.userData.topic, INVALID_OCCUPANCY_GRID, message);
+  renderer.settings.errors.addToTopic(
+    renderable.userData.streamId,
+    INVALID_OCCUPANCY_GRID,
+    message,
+  );
 }
 
 function createTexture(occupancyGrid: OccupancyGrid): THREE.DataTexture {

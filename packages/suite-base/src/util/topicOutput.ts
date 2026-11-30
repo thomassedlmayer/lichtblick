@@ -7,9 +7,8 @@ import {
   Immutable,
   MessageEvent,
   SettingsTreeAction,
-  Topic,
-  TopicOutput,
   TopicOutputDescriptor,
+  TopicOutput,
 } from "@lichtblick/suite";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
 
@@ -17,73 +16,6 @@ export type TopicOutputConfig = {
   topics?: Readonly<Record<string, unknown>>;
   topicOutputs?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 };
-
-export type RenderTopic = Topic &
-  TopicOutputDescriptor & { label: string; converterLabel?: string; defaultConfig?: unknown };
-
-/** Renderer-local keys; transport topics and message event topic names stay unchanged. */
-export function renderTopics(topics: readonly Topic[] | undefined): RenderTopic[] {
-  const outputs: RenderTopic[] = [];
-  for (const topic of topics ?? []) {
-    const sameSchema = topics?.filter(
-      (entry) => entry.name === topic.name && entry.schemaName === topic.schemaName,
-    );
-    const sourceChannelId = (sameSchema?.length ?? 0) > 1 ? topic.channelId : undefined;
-    const channelIdentity = sourceChannelId == undefined ? {} : { sourceChannelId };
-    const original: TopicOutput = {
-      kind: "original",
-      sourceSchemaName: topic.schemaName,
-      ...channelIdentity,
-    };
-    const multipleSchemas =
-      new Set(topics?.filter((entry) => entry.name === topic.name).map((entry) => entry.schemaName))
-        .size > 1;
-    outputs.push({
-      name:
-        multipleSchemas || sourceChannelId != undefined
-          ? topicOutputKey(topic.name, original)
-          : topic.name,
-      channelId: topic.channelId,
-      topic: topic.name,
-      schemaName: topic.schemaName,
-      output: original,
-      convertibleTo: topic.conversionOutputs == undefined ? topic.convertibleTo : undefined,
-      label:
-        sourceChannelId == undefined
-          ? topic.schemaName
-          : `${topic.schemaName} · channel ${sourceChannelId}`,
-    });
-    for (const conversion of topic.conversionOutputs ?? []) {
-      const output: TopicOutput = {
-        kind: "converted",
-        sourceSchemaName: topic.schemaName,
-        converterId: conversion.converterId,
-        ...channelIdentity,
-      };
-      const converterName = conversion.displayName ?? conversion.converterId;
-      const matchingConverters = new Set(
-        topics
-          ?.filter((entry) => entry.name === topic.name)
-          .flatMap((entry) => entry.conversionOutputs ?? [])
-          .filter((entry) => entry.schemaName === conversion.schemaName)
-          .map((entry) => entry.converterId),
-      );
-      const converterSuffix = matchingConverters.size > 1 ? ` · ${converterName}` : "";
-      const channelSuffix = sourceChannelId == undefined ? "" : ` · channel ${sourceChannelId}`;
-      outputs.push({
-        name: topicOutputKey(topic.name, output),
-        channelId: topic.channelId,
-        topic: topic.name,
-        schemaName: conversion.schemaName,
-        output,
-        label: `${conversion.schemaName}${converterSuffix}${channelSuffix}`,
-        converterLabel: `${converterName}${channelSuffix}`,
-        defaultConfig: conversion.defaultConfig,
-      });
-    }
-  }
-  return _.uniqBy(outputs, (output) => output.name);
-}
 
 export function getConverterId(converter: Immutable<InstalledMessageConverter>): string {
   return (

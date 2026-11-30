@@ -157,7 +157,7 @@ export class VelodyneScans extends SceneExtension<PointCloudHistoryRenderable> {
     if (msgs.length === 0) {
       return msgs;
     }
-    const msgsByTopic = _.groupBy(msgs, (msg) => this.renderer.getRenderTopic(msg));
+    const msgsByTopic = _.groupBy(msgs, (msg) => this.renderer.getRenderStreamId(msg));
     const finalQueue: MessageEvent<T>[] = [];
     for (const topic in msgsByTopic) {
       const topicMsgs = msgsByTopic[topic]!;
@@ -180,13 +180,13 @@ export class VelodyneScans extends SceneExtension<PointCloudHistoryRenderable> {
     const configTopics = this.renderer.getTopicSettings();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderTopics) {
+    for (const topic of this.renderer.renderStreams) {
       if (!topicIsConvertibleToSchema(topic, VELODYNE_SCAN_DATATYPES)) {
         continue;
       }
-      const config = (configTopics[topic.name] ?? {}) as Partial<LayerSettingsVelodyneScans>;
+      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsVelodyneScans>;
       const messageFields =
-        this.#pointCloudFieldsByTopic.get(topic.name) ?? POINT_CLOUD_REQUIRED_FIELDS;
+        this.#pointCloudFieldsByTopic.get(topic.channelId) ?? POINT_CLOUD_REQUIRED_FIELDS;
       const node: SettingsTreeNodeWithActionHandler = pointSettingsNode(
         topic,
         messageFields,
@@ -199,7 +199,7 @@ export class VelodyneScans extends SceneExtension<PointCloudHistoryRenderable> {
       };
       node.handler = handler;
       node.icon = "Points";
-      entries.push({ path: ["topics", topic.name], node });
+      entries.push({ path: ["topics", topic.channelId], node });
     }
     return entries;
   }
@@ -243,7 +243,7 @@ export class VelodyneScans extends SceneExtension<PointCloudHistoryRenderable> {
   }
 
   #handleVelodyneScan = (messageEvent: MessageEvent<VelodyneScan>): void => {
-    const topic = this.renderer.getRenderTopic(messageEvent);
+    const topic = this.renderer.getRenderStreamId(messageEvent);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
     const pointCloud = this.#velodyneCloudConverter.decode(messageEvent.message);
     if (!pointCloud) {
@@ -251,11 +251,11 @@ export class VelodyneScans extends SceneExtension<PointCloudHistoryRenderable> {
     }
 
     // Update the mapping of topic to point cloud field names if necessary
-    let fields = this.#pointCloudFieldsByTopic.get(this.renderer.getRenderTopic(messageEvent));
+    let fields = this.#pointCloudFieldsByTopic.get(this.renderer.getRenderStreamId(messageEvent));
     let fieldsUpdated = false;
     if (fields?.length !== pointCloud.fields.length) {
       fields = pointCloud.fields.map((field) => field.name);
-      this.#pointCloudFieldsByTopic.set(this.renderer.getRenderTopic(messageEvent), fields);
+      this.#pointCloudFieldsByTopic.set(this.renderer.getRenderStreamId(messageEvent), fields);
       fieldsUpdated = true;
       this.updateSettingsTree();
     }
@@ -292,7 +292,7 @@ export class VelodyneScans extends SceneExtension<PointCloudHistoryRenderable> {
         pose: makePose(),
         settingsPath: this.renderer.getSettingsPath(["topics", topic]),
         settings,
-        topic,
+        streamId: topic,
         latestPointCloud: pointCloud,
         latestOriginalMessage: messageEvent.message,
         material,

@@ -56,7 +56,7 @@ export class RenderableTriangleList extends RenderableMarker {
     let vertexCount = marker.points.length;
     if (vertexCount === 0) {
       this.renderer.settings.errors.addToTopic(
-        this.userData.topic,
+        this.userData.streamId,
         EMPTY_ERR,
         `TRIANGLE_LIST: points is empty`,
       );
@@ -66,7 +66,7 @@ export class RenderableTriangleList extends RenderableMarker {
     if (vertexCount % 3 !== 0) {
       const markerId = `${marker.ns.length > 0 ? marker.ns + ":" : ""}${marker.id}`;
       this.renderer.settings.errors.addToTopic(
-        this.userData.topic,
+        this.userData.streamId,
         NOT_DIVISIBLE_ERR,
         `TRIANGLE_LIST: points.length ${vertexCount} is not divisible by 3 for marker ${markerId}`,
       );
@@ -75,7 +75,7 @@ export class RenderableTriangleList extends RenderableMarker {
     if (marker.colors.length !== 0 && marker.colors.length !== vertexCount) {
       const markerId = `${marker.ns.length > 0 ? marker.ns + ":" : ""}${marker.id}`;
       this.renderer.settings.errors.addToTopic(
-        this.userData.topic,
+        this.userData.streamId,
         COLORS_MISMATCH_ERR,
         `TRIANGLE_LIST: colors.length ${marker.colors.length} != points.length ${vertexCount} for marker ${markerId}`,
       );
@@ -110,7 +110,7 @@ export class RenderableTriangleList extends RenderableMarker {
       const point = marker.points[i]!;
       if (!isPointValid(point)) {
         this.renderer.settings.errors.addToTopic(
-          this.userData.topic,
+          this.userData.streamId,
           INVALID_POINT_ERR,
           `TRIANGLE_LIST: point at index ${i} is not finite`,
         );
