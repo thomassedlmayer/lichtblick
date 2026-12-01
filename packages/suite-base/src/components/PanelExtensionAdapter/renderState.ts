@@ -36,6 +36,7 @@ import { getConverterId } from "@lichtblick/suite-base/util/topicOutput";
 
 import {
   collateTopicSchemaConversions,
+  collateResolvedSubscriptions,
   convertMessage,
   forEachSortedArrays,
   mapDifference,
@@ -366,17 +367,15 @@ function initRenderStateBuilder(): BuildRenderStateFn {
         shouldRender.value = true;
         const blocksToProcess = newBlocks ?? prevBlocks ?? [];
         const frames: MessageEvent[] = (renderState.allFrames = []);
-        const preloadConversions = memoCollateTopicSchemaConversions(
-          subscriptions.filter(
-            (subscription) =>
+        const preloadConversions = collateResolvedSubscriptions(
+          collatedConversions.resolvedSubscriptions.filter(
+            ({ subscription, input: selection }) =>
               subscription.preload === true ||
-              (subscription.channelId == undefined &&
+              (selection.kind === "topic" &&
                 subscriptions.some(
                   (other) => other.topic === subscription.topic && other.preload === true,
                 )),
           ),
-          sortedTopics,
-          messageConverters,
         );
         // only populate allFrames with topics that the panel wants to preload
         const topicsToPreloadForPanel = Array.from(

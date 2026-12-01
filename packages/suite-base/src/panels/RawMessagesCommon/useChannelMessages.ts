@@ -23,7 +23,6 @@ import { useChannels } from "@lichtblick/suite-base/hooks/useChannels";
 import useGlobalVariables from "@lichtblick/suite-base/hooks/useGlobalVariables";
 import { subscribePayloadFromMessagePath } from "@lichtblick/suite-base/players/subscribePayloadFromMessagePath";
 import { SubscribePayload } from "@lichtblick/suite-base/players/types";
-import { resolveChannelSubscription } from "@lichtblick/suite-base/util/channels";
 
 type History = {
   selection: string;
@@ -47,14 +46,6 @@ export function useChannelMessages(
   const { globalVariables } = useGlobalVariables();
   const topicName = useMemo(() => parseMessagePath(path)?.topicName, [path]);
   const channel = channels.find((entry) => entry.topic === topicName && entry.id === channelId);
-  const resolved = useMemo(
-    () =>
-      topicName == undefined ||
-      (channelId == undefined && channels.filter((entry) => entry.topic === topicName).length > 1)
-        ? undefined
-        : resolveChannelSubscription({ topic: topicName, channelId }, channels),
-    [topicName, channelId, channels],
-  );
   const conversions = useMemo(
     () =>
       collateTopicSchemaConversions(
@@ -64,6 +55,11 @@ export function useChannelMessages(
       ),
     [topicName, channelId, topics, converters],
   );
+  const resolved =
+    topicName == undefined ||
+    (channelId == undefined && channels.filter((entry) => entry.topic === topicName).length > 1)
+      ? undefined
+      : conversions.resolvedSubscriptions[0]?.subscription;
   const subscriptions = useMemo<SubscribePayload[]>(() => {
     if (resolved == undefined) {
       return [];

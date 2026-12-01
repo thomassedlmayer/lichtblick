@@ -35,10 +35,6 @@ import {
 } from "@lichtblick/suite-base/components/MessagePipeline";
 import { getTopicToSchemaNameMap } from "@lichtblick/suite-base/components/MessagePipeline/selectors";
 import { usePanelContext } from "@lichtblick/suite-base/components/PanelContext";
-import {
-  collateTopicSchemaConversions,
-  ConverterKey,
-} from "@lichtblick/suite-base/components/PanelExtensionAdapter/messageProcessing";
 import PanelToolbar from "@lichtblick/suite-base/components/PanelToolbar";
 import { useAlertsActions } from "@lichtblick/suite-base/context/AlertsContext";
 import { useAppConfiguration } from "@lichtblick/suite-base/context/AppConfigurationContext";
@@ -56,7 +52,6 @@ import useGlobalVariables from "@lichtblick/suite-base/hooks/useGlobalVariables"
 import { PLAYER_CAPABILITIES } from "@lichtblick/suite-base/players/constants";
 import {
   AdvertiseOptions,
-  InternalSubscribePayload,
   PlayerAlert,
   PlayerPresence,
 } from "@lichtblick/suite-base/players/types";
@@ -66,7 +61,6 @@ import {
 } from "@lichtblick/suite-base/providers/PanelStateContextProvider";
 import { PanelConfig, SaveConfig } from "@lichtblick/suite-base/types/panels";
 import { assertNever } from "@lichtblick/suite-base/util/assertNever";
-import { channelCatalog, resolveChannelSubscription } from "@lichtblick/suite-base/util/channels";
 import { maybeCast } from "@lichtblick/suite-base/util/maybeCast";
 import {
   getConverterId,
@@ -77,45 +71,12 @@ import {
 
 import { PanelConfigVersionError } from "./PanelConfigVersionError";
 import { RenderStateConfig, initRenderStateBuilder } from "./renderState";
+import { resolveSubscriptions, subscriptionPayload } from "./subscriptionResolution";
 import { BuiltinPanelExtensionContext, MessageConverterAlertHandler } from "./types";
 import { useSharedPanelState } from "./useSharedPanelState";
 import { useSubscribeMessageRange } from "./useSubscribeMessageRange";
 
 const log = Logger.getLogger(__filename);
-
-/**
- * Find the converter (if any) that would be used for a given convertTo subscription.
- * Extracted to module level to avoid deeply nested function declarations (SonarCloud S2004).
- */
-function getConverterForSubscription(
-  sub: Subscription,
-  topicToSchemaNameMap: Map<string, string | undefined>,
-  topicSchemaConverters: Map<
-    ConverterKey,
-    import("@lichtblick/suite-base/types/messageConverters").InstalledMessageConverter[]
-  >,
-): { toSchemaName: string; supportsLatestPerRenderTick?: boolean } | undefined {
-  if (!sub.convertTo) {
-    return undefined;
-  }
-
-  const topicSchemaName = topicToSchemaNameMap.get(sub.topic);
-  if (sub.converterId == undefined && topicSchemaName && topicSchemaName === sub.convertTo) {
-    return undefined;
-  }
-
-  const key = JSON.stringify(
-    sub.channelId == undefined
-      ? [sub.topic, topicSchemaName ?? "<no-schema>"]
-      : [sub.topic, topicSchemaName ?? "<no-schema>", sub.channelId],
-  ) as ConverterKey;
-  const convertersForTopic = topicSchemaConverters.get(key) ?? [];
-  return convertersForTopic.find(
-    (conv) =>
-      conv.toSchemaName === sub.convertTo &&
-      (sub.converterId == undefined || getConverterId(conv) === sub.converterId),
-  );
-}
 
 type VersionedPanelConfig = Record<string, unknown> & { [VERSION_CONFIG_KEY]: number };
 
@@ -596,65 +557,12 @@ function PanelExtensionAdapter(
           return item;
         });
 
-        // Resolve topic -> schemaName for converter lookup. If we don't know the schema yet,
-        // we default to no sampling (safe "needs all" behavior).
-        const topicToSchemaNameMap = new Map(
-          currentTopics.map((topic) => [topic.name, topic.schemaName]),
-        );
-
-        // Use the same conversion resolution as renderState to identify converters that apply.
-        const { topicSchemaConverters } = collateTopicSchemaConversions(
+        const resolvedSubscriptions = resolveSubscriptions(
           localSubs,
           currentTopics,
           currentConverters,
         );
-
-        const channels = channelCatalog(currentTopics, currentConverters);
-        const subscribePayloads = localSubs.flatMap((requested): InternalSubscribePayload[] => {
-          const item = resolveChannelSubscription(requested, channels);
-          if (item == undefined) {
-            return [];
-          }
-          const channelIds = item.channelId == undefined ? undefined : [item.channelId];
-          const preloadType = item.preload === true ? "full" : "partial";
-
-          // Preload requires full message history, so sampling is never allowed here.
-          // Also, if the panel didn't request sampling, default to "needs all".
-          if (item.preload === true || item.sampling?.mode !== "latest-per-render-tick") {
-            return [{ topic: item.topic, channelIds, preloadType }];
-          }
-
-          // Sampling is only allowed if the converter explicitly declares it supports
-          // latest-per-render-tick sampling.
-          // Native/direct paths are denied by default.
-          // If allowed, we set both the sampling request and the internal authorization bit.
-          // MessagePipeline merge logic strips sampling requests unless authorization is present.
-          const converter = getConverterForSubscription(
-            item,
-            topicToSchemaNameMap,
-            topicSchemaConverters,
-          );
-          const topicSchemaName = topicToSchemaNameMap.get(item.topic);
-          const isNativePath =
-            item.convertTo == undefined ||
-            (item.converterId == undefined &&
-              topicSchemaName != undefined &&
-              topicSchemaName === item.convertTo);
-          const samplingAllowed =
-            currentTopics.filter((topic) => topic.name === item.topic).length > 1 || isNativePath
-              ? false
-              : converter?.supportsLatestPerRenderTick === true;
-
-          return [
-            {
-              topic: item.topic,
-              channelIds,
-              preloadType,
-              samplingRequest: samplingAllowed ? item.sampling : undefined,
-              samplingAuthorized: samplingAllowed ? true : undefined,
-            },
-          ];
-        });
+        const subscribePayloads = resolvedSubscriptions.map(subscriptionPayload);
 
         setLocalSubscriptions(localSubs);
         setSubscriptions(panelId, subscribePayloads);

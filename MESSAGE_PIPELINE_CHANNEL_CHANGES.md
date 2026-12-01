@@ -1,8 +1,7 @@
 # Message pipeline: changes from `main`
 
-This document compares local `main` with the working tree on
-`fix/multi-schema-topics`. It includes tracked edits
-and new channel-related files, not just committed changes.
+This document compares local `main` with the current working tree. It includes
+tracked edits and new channel-related files, not just committed changes.
 
 All comparisons use `main` as the baseline. The working tree adds independent
 converter outputs, output settings, native and virtual channel discovery,
@@ -10,7 +9,7 @@ selection, playback, historical reads, and inspection UI. Intermediate branch
 implementations are outside this comparison.
 
 Interface excerpts below omit unchanged members. They describe the implementation
-at inspection time, rather than a proposed API. No tests were run for this document.
+in the working tree, rather than a proposed API.
 
 ## Architectural summary
 
@@ -27,7 +26,8 @@ The new implementation separates these responsibilities:
 | Virtual channel | One converter registration applied to one native input channel. |
 | Schema | Describes message structure and selects compatible converters/render handlers. It does not uniquely identify a producer. |
 | Render stream | Advertised channel ID, real topic, schema, label and conversion metadata for renderer state. |
-| Legacy output key | Compatibility alias for existing serialized settings and selections. |
+| Output settings key | Addresses per-output overrides in saved configuration; separate from runtime channel identity. |
+| Serialized selection alias | A render stream's `legacyKey`, used to read and save Image/camera selections. |
 
 For example, `/data` can contain native channels A and B, plus converter X and
 converter Y applied to A. Even when X and Y produce the same schema, they have
@@ -233,6 +233,33 @@ isolated output config, and handler action paths are translated to the existing
 Sources: [players/types.ts](packages/suite-base/src/players/types.ts) and
 [MessagePipeline/types.ts](packages/suite-base/src/components/MessagePipeline/types.ts).
 
+### Shared subscription resolution
+
+On `main`, transport subscriptions select topics and conversion dispatch uses
+topic/schema collation. The working tree adds a shared internal
+[`ResolvedSubscription`](packages/suite-base/src/components/PanelExtensionAdapter/subscriptionResolution.ts)
+representation for channel-aware selections. It separates a topic-wide or exact
+native input from the requested native or converted output, retains delivery
+options, and records the selected converters and sampling eligibility.
+
+Resolution is memoized by the subscription-list, discovered-topic and installed-
+converter array references. Transport payloads and live delivery reuse the resolved
+selections when those inputs match. `subscriptionPayload()` derives native player
+requests; `collateResolvedSubscriptions()` derives native-delivery subscriptions
+and converter dispatch maps. Preloaded history filters the resolved selections
+before deriving its dispatch map. Range reads pass their resolution snapshot to
+the iterator so the native read and conversion dispatch agree. Raw Messages also
+uses the shared resolution for transport selection and conversion.
+
+Topic-wide requests stay topic-wide; unavailable explicit channel IDs produce no
+resolved selection. Legacy conversion requests retain namespace preference and
+the same-schema native shortcut, while exact converter requests retain their
+registration identity. Updated topic or converter array references produce a new
+resolution for subsequent calls; an already-open range iterator keeps its supplied
+snapshot. Sampling authorization remains conservative, and preload reads retain full history.
+Only selection metadata is shared: conversion execution, effective settings and
+stateful converter configuration caches remain local to each consumer.
+
 ### Native discovery and subscriptions
 
 ```ts
@@ -300,6 +327,7 @@ channelId?: string;
 // Added to CreateMessageRangeIteratorParams
 channelId?: string;
 converterId?: string;
+resolvedConversions?: TopicSchemaConversions;
 config?: TopicOutputConfig;
 panelType?: string;
 
@@ -336,8 +364,12 @@ topic, source schema, original/converted kind, converter ID for converted output
 and optional source channel identity. Source channel identity is included in
 render descriptors when native channels share both topic and schema name.
 
-The settings UI uses paths shaped as `["topics", topicName, outputKey, ...]`;
-these paths are translated to the separate `topicOutputs` storage.
+Output-specific settings nodes generally use paths shaped as
+`["topics", topicName, outputKey, ...]`. Persistence maps the runtime stream to
+`topicOutputs` storage, except native outputs whose `legacyKey` is the real topic
+name retain `topics` storage even when displayed in an output group. A topic with
+one native stream and no converter outputs also retains the original
+`["topics", topicName, ...]` settings path.
 
 Effective settings merge panel defaults and converter defaults with the saved
 output override. If no output override exists, legacy `topics[topicName]` settings
@@ -360,6 +392,12 @@ getSettingsPath(path: readonly string[]): string[];
 saveTopicSetting(path: readonly string[], value: unknown): void;
 setTopicSettings(draft: RendererConfig, key: string, settings: Partial<BaseSettings>): void;
 ```
+
+The topic-named settings methods currently retain compatibility behavior.
+`getTopicSettings()` includes saved topic-name entries plus effective settings
+indexed by channel ID. `getTopicLabel()` resolves a channel ID, while
+`setTopicSettings()` and `saveTopicSetting()` map runtime selections back to saved
+topic/output keys. These methods do not yet form a channel-only settings API.
 
 On `main`, the renderer consumes `Topic` entries and indexes them by real topic
 name in `topicsByName`. Renderables use `MessageEvent.topic` to identify their
@@ -394,7 +432,7 @@ selections retain their first supported output behavior.
 
 Settings match topic, source schema, conversion kind and converter; duplicate
 inputs additionally use source channel IDs. File replacement retains matching
-logical settings, while a changed schema or converter does not reuse an output
+logical settings, while a changed source schema or converter identity does not reuse an output
 override. Reordering catalog entries does not change settings. Reordering sources
 can reassign `source:<index>:` IDs to otherwise indistinguishable streams; the
 existing layout format cannot detect that reassignment. Neither channel IDs nor
@@ -424,7 +462,8 @@ translation and an output-specific configuration propagation bridge.
 - Existing optional-field-free subscriptions remain usable. Sources without
   explicit channel IDs get logical native identities derived from topic/schema.
 - Topic names on events are unchanged. Renderer state uses advertised channel IDs;
-  serialized output keys remain compatibility aliases.
+  saved per-output settings use serialized topic/output keys, while Image/camera
+  selections use the descriptor's serialized selection alias.
 - Channel IDs are source-local, not durable across reordered recordings or live
   reconnects that assign different numbers. Saved selections depending on those
   IDs have the same limitation.
@@ -447,6 +486,8 @@ decoding, per-channel sampling and backfill, combined-recording namespaces, and
 seeking with synchronized channels. Useful entry points:
 
 - [Adapter channel access](packages/suite-base/src/components/PanelExtensionAdapter/channelAccess.test.ts)
+- [Subscription resolution](packages/suite-base/src/components/PanelExtensionAdapter/subscriptionResolution.test.ts)
+- [Range subscription](packages/suite-base/src/components/PanelExtensionAdapter/useSubscribeMessageRange.test.ts)
 - [MCAP channel access](packages/suite-base/src/players/IterablePlayer/Mcap/channelAccess.test.ts)
 - [Seek channels](packages/suite-base/src/players/IterablePlayer/seekChannels.test.ts)
 - [Pipeline subscriptions](packages/suite-base/src/components/MessagePipeline/subscriptions.test.ts)

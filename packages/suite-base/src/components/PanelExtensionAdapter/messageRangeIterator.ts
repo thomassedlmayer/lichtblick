@@ -43,11 +43,12 @@ export function createMessageRangeIterator(params: CreateMessageRangeIteratorPar
         const { convertMessage, collateTopicSchemaConversions, wantsOriginalMessage } =
           await import("./messageProcessing");
 
-        const collatedConversions = collateTopicSchemaConversions(
-          [subscription],
-          sortedTopics,
-          messageConverters,
-        );
+        const collatedConversions = params.resolvedConversions ??
+          collateTopicSchemaConversions(
+            [subscription],
+            sortedTopics,
+            messageConverters,
+          );
 
         const { topicSchemaConverters, originalSubscriptions } = collatedConversions;
 

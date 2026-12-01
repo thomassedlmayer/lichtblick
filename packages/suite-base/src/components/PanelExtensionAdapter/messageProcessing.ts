@@ -12,13 +12,7 @@ import { Immutable, MessageEvent, MessageConverterContext, Subscription } from "
 import { GlobalVariables } from "@lichtblick/suite-base/hooks/useGlobalVariables";
 import { Topic as PlayerTopic } from "@lichtblick/suite-base/players/types";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
-import {
-  channelCatalog,
-  convertedChannelId,
-  messageChannelId,
-  nativeChannelId,
-  resolveChannelSubscription,
-} from "@lichtblick/suite-base/util/channels";
+import { convertedChannelId, messageChannelId } from "@lichtblick/suite-base/util/channels";
 import { formatTimeRaw } from "@lichtblick/suite-base/util/time";
 import {
   getConverterId,
@@ -27,6 +21,7 @@ import {
   topicOutputKey,
 } from "@lichtblick/suite-base/util/topicOutput";
 
+import { ResolvedSubscription, resolveSubscriptions } from "./subscriptionResolution";
 import type { MessageConverterAlertHandler } from "./types";
 
 // Branded string to ensure that users go through the `converterKey` function to compute a lookup key
@@ -170,6 +165,7 @@ export function mapDifference<K, V>(a: Map<K, V[]>, b: undefined | Map<K, V[]>):
 }
 
 export type TopicSchemaConversions = {
+  resolvedSubscriptions: readonly ResolvedSubscription[];
   // Native subscriptions retain channel selectors for exact message delivery.
   originalSubscriptions: Subscription[];
 
@@ -195,73 +191,37 @@ export function collateTopicSchemaConversions(
   sortedTopics: readonly PlayerTopic[],
   messageConverters: undefined | readonly InstalledMessageConverter[],
 ): TopicSchemaConversions {
+  return collateResolvedSubscriptions(
+    resolveSubscriptions(subscriptions, sortedTopics, messageConverters),
+  );
+}
+
+/** Derive delivery dispatch from resolved selections without resolving discovery again. */
+export function collateResolvedSubscriptions(
+  resolvedSubscriptions: readonly ResolvedSubscription[],
+): TopicSchemaConversions {
   const topicSchemaConverters: TopicSchemaConverterMap = new Map();
   const originalSubscriptions: Subscription[] = [];
-  const channels = channelCatalog(sortedTopics, messageConverters);
-
-  // Separate subscriptions that need conversion from those requesting native messages.
-  //
-  // For the subscriptions that want a conversion, if the topic schemaName matches the requested
-  // convertTo, then we don't need to do a conversion.
-  for (const requested of subscriptions) {
-    const subscription = resolveChannelSubscription(requested, channels);
-    if (subscription == undefined) {
-      continue;
-    }
-    if (!subscription.convertTo) {
+  for (const resolved of resolvedSubscriptions) {
+    const { subscription, input, output } = resolved;
+    if (output.kind === "native") {
       originalSubscriptions.push(subscription);
       continue;
     }
-
-    // If the convertTo is the same as the original schema for the topic then we don't need to
-    // perform a conversion.
-    const noConversion = sortedTopics.find(
-      (topic) =>
-        topic.name === subscription.topic &&
-        topic.schemaName === subscription.convertTo &&
-        (subscription.channelId == undefined ||
-          subscription.channelId ===
-            (topic.channelId ?? nativeChannelId(topic.name, topic.schemaName))),
-    );
-    if (noConversion && subscription.converterId == undefined) {
-      originalSubscriptions.push(subscription);
-      continue;
-    }
-
-    // Since we don't have an existing topic with out destination schema we need to find
-    // a converter that will convert from the topic to the desired schema
-    for (const subscriberTopic of sortedTopics.filter(
-      (topic) =>
-        topic.name === subscription.topic &&
-        (subscription.channelId == undefined ||
-          subscription.channelId ===
-            (topic.channelId ?? nativeChannelId(topic.name, topic.schemaName))),
-    )) {
+    for (const { inputSchemaName, converter } of resolved.converters) {
       const key = converterKey(
         subscription.topic,
-        subscriberTopic.schemaName ?? "<no-schema>",
-        subscription.channelId,
+        inputSchemaName,
+        input.kind === "channel" ? input.channelId : undefined,
       );
-      const existingConverters = topicSchemaConverters.get(key) ?? [];
-      const converters = (messageConverters ?? []).filter(
-        (conv) =>
-          conv.fromSchemaName === subscriberTopic.schemaName &&
-          conv.toSchemaName === subscription.convertTo &&
-          (subscription.converterId == undefined ||
-            getConverterId(conv) === subscription.converterId),
-      );
-      const converter = _.minBy(converters, (conv) => conv.extensionNamespace ?? "unknown");
-      if (
-        converter &&
-        !existingConverters.some((conv) => getConverterId(conv) === getConverterId(converter))
-      ) {
-        existingConverters.push(converter);
-        topicSchemaConverters.set(key, existingConverters);
+      const existing = topicSchemaConverters.get(key) ?? [];
+      if (!existing.some((entry) => getConverterId(entry) === getConverterId(converter))) {
+        existing.push(converter);
+        topicSchemaConverters.set(key, existing);
       }
     }
   }
-
-  return { originalSubscriptions, topicSchemaConverters };
+  return { resolvedSubscriptions, originalSubscriptions, topicSchemaConverters };
 }
 
 /**

@@ -109,6 +109,7 @@ export type MessageConverterAlertHandler = (
 ) => void;
 
 export type CreateMessageRangeIteratorParams = {
+  resolvedConversions?: import("./messageProcessing").TopicSchemaConversions;
   channelId?: string;
   topic: string;
   convertTo?: string;

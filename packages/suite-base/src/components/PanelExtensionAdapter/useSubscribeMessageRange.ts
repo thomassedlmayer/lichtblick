@@ -11,8 +11,8 @@ import {
   ExtensionCatalog,
   useExtensionCatalog,
 } from "@lichtblick/suite-base/context/ExtensionCatalogContext";
-import { channelCatalog, resolveChannelSubscription } from "@lichtblick/suite-base/util/channels";
 
+import { collateTopicSchemaConversions } from "./messageProcessing";
 import { createMessageRangeIterator } from "./messageRangeIterator";
 import { MessageConverterAlertHandler } from "./types";
 
@@ -70,19 +70,21 @@ export function useSubscribeMessageRange(
 
       const { sortedTopics, getBatchIterator } = getMessagePipelineContext();
 
-      const selected = resolveChannelSubscription(
-        { topic, channelId, convertTo, converterId },
-        channelCatalog(sortedTopics, messageConvertersRef.current),
+      const resolvedConversions = collateTopicSchemaConversions(
+        [{ topic, channelId, convertTo, converterId }],
+        sortedTopics,
+        messageConvertersRef.current,
       );
+      const selected = resolvedConversions.resolvedSubscriptions[0];
       if (selected == undefined) {
         return () => {};
       }
       // Unbounded reads pass no range so players can reuse their full-range caches.
       const range = start != undefined || end != undefined ? { start, end } : undefined;
       const rawBatchIterator =
-        selected.channelId == undefined
+        selected.input.kind === "topic"
           ? getBatchIterator(topic, range)
-          : getBatchIterator(topic, { ...range, channelId: selected.channelId });
+          : getBatchIterator(topic, { ...range, channelId: selected.input.channelId });
       if (!rawBatchIterator) {
         return () => {};
       }
@@ -92,6 +94,7 @@ export function useSubscribeMessageRange(
         channelId,
         convertTo,
         converterId,
+        resolvedConversions,
         config: configRef.current,
         panelType: panelTypeRef.current,
         rawBatchIterator,

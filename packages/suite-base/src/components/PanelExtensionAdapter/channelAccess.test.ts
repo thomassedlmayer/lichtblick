@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (C) 2023-2026 Bayerische Motoren Werke Aktiengesellschaft (BMW AG)<lichtblick@bmwgroup.com>
 // SPDX-License-Identifier: MPL-2.0
 
-import { MessageEvent } from "@lichtblick/suite";
+import { MessageEvent, Subscription } from "@lichtblick/suite";
 import { PlayerPresence } from "@lichtblick/suite-base/players/types";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
 import { channelCatalog, convertedChannelId } from "@lichtblick/suite-base/util/channels";
 import { topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
 
+import { collateTopicSchemaConversions } from "./messageProcessing";
 import { createMessageRangeIterator } from "./messageRangeIterator";
 import { BuilderRenderStateInput, initRenderStateBuilder } from "./renderState";
 
@@ -175,4 +176,59 @@ it.each([false, true])("preloads only the selected channel when converted=%s", (
     },
   });
   expect(result?.allFrames?.map((event) => event.channelId)).toEqual([select("first")]);
+});
+
+it.each<{ name: string; selection: Subscription; expected: string[] }>([
+  { name: "native A", selection: { topic: "/shared", channelId: "first" }, expected: ["first"] },
+  { name: "native B", selection: { topic: "/shared", channelId: "second" }, expected: ["second"] },
+  { name: "all native", selection: { topic: "/shared" }, expected: ["first", "second"] },
+  {
+    name: "virtual B",
+    selection: { topic: "/shared", channelId: convertedChannelId("second", "B") },
+    expected: [convertedChannelId("second", "B")],
+  },
+  { name: "unavailable", selection: { topic: "/shared", channelId: "missing" }, expected: [] },
+])("keeps $name independent across live delivery, preload and range reads", async ({
+  selection,
+  expected,
+}) => {
+  // Every consumer receives the merged native transport stream; each filters independently.
+  const stateInput = input();
+  const subscriptions = [{ ...selection, preload: true }];
+  const state = initRenderStateBuilder()({
+    ...stateInput,
+    subscriptions,
+    watchedFields: new Set(["currentFrame", "allFrames"]),
+    playerState: {
+      playerId: "test",
+      presence: PlayerPresence.PRESENT,
+      capabilities: [],
+      profile: undefined,
+      progress: {
+        messageCache: {
+          startTime: { sec: 0, nsec: 0 },
+          blocks: [{ sizeInBytes: 2, messagesByTopic: { "/shared": messages } }],
+        },
+      },
+    },
+  });
+  const resolvedConversions = collateTopicSchemaConversions(subscriptions, topics, converters);
+  const { iterable } = createMessageRangeIterator({
+    ...selection,
+    resolvedConversions,
+    sortedTopics: [],
+    messageConverters: [],
+    rawBatchIterator: (async function* () {
+      for (const msgEvent of messages) {
+        yield { type: "message-event" as const, msgEvent };
+      }
+    })(),
+  });
+  const range: MessageEvent[] = [];
+  for await (const batch of iterable) {
+    range.push(...batch);
+  }
+  expect(state?.currentFrame?.map((event) => event.channelId)).toEqual(expected);
+  expect(state?.allFrames?.map((event) => event.channelId)).toEqual(expected);
+  expect(range.map((event) => event.channelId)).toEqual(expected);
 });
