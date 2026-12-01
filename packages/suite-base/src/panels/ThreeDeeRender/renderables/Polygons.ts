@@ -15,7 +15,7 @@ import {
   PartialMessage,
   PartialMessageEvent,
   SceneExtension,
-  onlyLastByTopicMessage,
+  latestMessagePerStream,
 } from "../SceneExtension";
 import { SettingsTreeEntry } from "../SettingsManager";
 import { makeRgba, rgbaToCssString, stringToRgba } from "../color";
@@ -30,7 +30,7 @@ import {
   TIME_ZERO,
 } from "../ros";
 import { BaseSettings } from "../settings";
-import { topicIsConvertibleToSchema } from "../topicIsConvertibleToSchema";
+import { streamIsConvertibleToSchema } from "../streamIsConvertibleToSchema";
 import { makePose } from "../transforms";
 import { RenderableLineStrip } from "./markers/RenderableLineStrip";
 
@@ -79,20 +79,21 @@ export class Polygons extends SceneExtension<PolygonRenderable> {
       {
         type: "schema",
         schemaNames: POLYGON_STAMPED_DATATYPES,
-        subscription: { handler: this.#handlePolygon, filterQueue: onlyLastByTopicMessage },
+        subscription: { handler: this.#handlePolygon, filterQueue: latestMessagePerStream },
       },
     ];
   }
 
   public override settingsNodes(): SettingsTreeEntry[] {
-    const configTopics = this.renderer.getTopicSettings();
+    const settingsByChannel = this.renderer.getStreamSettingsByChannel();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderStreams) {
-      if (!topicIsConvertibleToSchema(topic, POLYGON_STAMPED_DATATYPES)) {
+    for (const stream of this.renderer.renderStreams) {
+      if (!streamIsConvertibleToSchema(stream, POLYGON_STAMPED_DATATYPES)) {
         continue;
       }
-      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsPolygon>;
+      const config = (settingsByChannel.get(stream.channelId) ??
+        {}) as Partial<LayerSettingsPolygon>;
 
       // prettier-ignore
       const fields: SettingsTreeFields = {
@@ -109,8 +110,8 @@ export class Polygons extends SceneExtension<PolygonRenderable> {
       };
 
       entries.push(
-        this.renderer.topicSettingsEntry(topic.channelId, {
-          label: this.renderer.getTopicLabel(topic.channelId),
+        this.renderer.streamSettingsEntry(stream.channelId, {
+          label: this.renderer.getStreamLabel(stream.channelId),
           icon: "Star",
           fields,
           visible: config.visible ?? DEFAULT_SETTINGS.visible,
@@ -123,18 +124,18 @@ export class Polygons extends SceneExtension<PolygonRenderable> {
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
-    if (action.action !== "update" || fields.length !== 1) {
+    const { channelId, fields } = this.renderer.parseStreamSettingsPath(path);
+    if (channelId == undefined || action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = topicKey;
-    const renderable = this.renderables.get(topicName);
+
+    const renderable = this.renderables.get(channelId);
     if (renderable) {
-      const settings = this.renderer.getTopicSettings()[topicName];
+      const settings = this.renderer.getStreamSettings(channelId);
       renderable.userData.settings = { ...DEFAULT_SETTINGS, ...settings };
       this.#updatePolygonRenderable(
         renderable,
@@ -145,30 +146,30 @@ export class Polygons extends SceneExtension<PolygonRenderable> {
   };
 
   #handlePolygon = (messageEvent: PartialMessageEvent<PolygonStamped>): void => {
-    const topic = this.renderer.getRenderStreamId(messageEvent);
+    const channelId = this.renderer.getRenderStreamId(messageEvent);
     const polygonStamped = normalizePolygonStamped(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
 
-    let renderable = this.renderables.get(topic);
+    let renderable = this.renderables.get(channelId);
     if (!renderable) {
       // Set the initial settings from default values merged with any user settings
-      const userSettings = this.renderer.getTopicSettings()[topic];
+      const userSettings = this.renderer.getStreamSettings(channelId);
       const settings = { ...DEFAULT_SETTINGS, ...userSettings };
 
-      renderable = new PolygonRenderable(topic, this.renderer, {
+      renderable = new PolygonRenderable(channelId, this.renderer, {
         receiveTime,
         messageTime: toNanoSec(polygonStamped.header.stamp),
         frameId: this.renderer.normalizeFrameId(polygonStamped.header.frame_id),
         pose: makePose(),
-        settingsPath: this.renderer.getTopicSettingsPath(topic),
+        settingsPath: this.renderer.getStreamSettingsPath(channelId),
         settings,
-        streamId: topic,
+        streamId: channelId,
         polygonStamped,
         lines: undefined,
       });
 
       this.add(renderable);
-      this.renderables.set(topic, renderable);
+      this.renderables.set(channelId, renderable);
     }
 
     this.#updatePolygonRenderable(renderable, polygonStamped, receiveTime);
@@ -186,11 +187,11 @@ export class Polygons extends SceneExtension<PolygonRenderable> {
     renderable.userData.frameId = this.renderer.normalizeFrameId(polygonStamped.header.frame_id);
     renderable.userData.polygonStamped = polygonStamped;
 
-    const topic = renderable.userData.streamId;
+    const channelId = renderable.userData.streamId;
     const linesMarker = createLineStripMarker(polygonStamped, settings);
     if (!renderable.userData.lines) {
       renderable.userData.lines = new RenderableLineStrip(
-        topic,
+        channelId,
         linesMarker,
         receiveTime,
         this.renderer,

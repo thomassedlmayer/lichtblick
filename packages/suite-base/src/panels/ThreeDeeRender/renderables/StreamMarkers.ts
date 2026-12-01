@@ -5,7 +5,6 @@
 // License, v2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
-import { RenderableMarker, getMarkerId } from "./markers/RenderableMarker";
 import { RenderableMeshResource } from "./markers/RenderableMeshResource";
 import { missingTransformMessage, MISSING_TRANSFORM } from "./transforms";
 import type { IRenderer } from "../IRenderer";
@@ -13,6 +12,7 @@ import { BaseUserData, Renderable } from "../Renderable";
 import { Marker, MarkerAction, MarkerType } from "../ros";
 import { BaseSettings } from "../settings";
 import { updatePose } from "../updatePose";
+import { RenderableMarker, getMarkerId } from "./markers/RenderableMarker";
 
 export type LayerSettingsMarker = BaseSettings & {
   color: string | undefined;
@@ -35,7 +35,7 @@ const DEFAULT_NAMESPACE_SETTINGS: LayerSettingsMarkerNamespace = {
   visible: true,
 };
 
-export type MarkerTopicUserData = BaseUserData & {
+export type MarkerStreamUserData = BaseUserData & {
   streamId: string;
   settings: LayerSettingsMarker;
 };
@@ -45,18 +45,18 @@ export class MarkersNamespace {
   public markersById = new Map<number, RenderableMarker>();
   public settings: LayerSettingsMarkerNamespace;
 
-  public constructor(topic: string, namespace: string, renderer: IRenderer) {
+  public constructor(channelId: string, namespace: string, renderer: IRenderer) {
     this.namespace = namespace;
 
     // Set the initial settings from default values merged with any user settings
-    const topicSettings = (renderer.getTopicSettings()[topic] ??
+    const topicSettings = (renderer.getStreamSettings(channelId) ??
       {}) as Partial<LayerSettingsMarker>;
     const userSettings = topicSettings.namespaces?.[namespace];
     this.settings = { ...DEFAULT_NAMESPACE_SETTINGS, ...userSettings };
   }
 }
 
-export class TopicMarkers extends Renderable<MarkerTopicUserData> {
+export class StreamMarkers extends Renderable<MarkerStreamUserData> {
   public override pickable = false;
   public namespaces = new Map<string, MarkersNamespace>();
 
@@ -95,7 +95,7 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
 
   public update(): void {
     // Updates each individual marker renderable using `originalMarker` and the
-    // current topic settings
+    // current stream settings
     for (const ns of this.namespaces.values()) {
       for (const renderable of ns.markersById.values()) {
         renderable.update(renderable.userData.originalMarker, renderable.userData.receiveTime);
@@ -141,17 +141,17 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
           srcTime,
         );
         renderable.visible = updated;
-        const topic = renderable.userData.streamId;
+        const channelId = renderable.userData.streamId;
         if (!updated) {
           const message = missingTransformMessage(renderFrameId, fixedFrameId, frameId);
           this.renderer.settings.errors.add(
-            this.renderer.getTopicSettingsPath(topic),
+            this.renderer.getStreamSettingsPath(channelId),
             MISSING_TRANSFORM,
             message,
           );
         } else {
           this.renderer.settings.errors.remove(
-            this.renderer.getTopicSettingsPath(topic),
+            this.renderer.getStreamSettingsPath(channelId),
             MISSING_TRANSFORM,
           );
         }
@@ -210,7 +210,7 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
     };
 
     if (ns.length === 0) {
-      // Delete all markers on this topic
+      // Delete all markers on this stream
       for (const namespace of this.namespaces.values()) {
         clearNamespace(namespace);
       }

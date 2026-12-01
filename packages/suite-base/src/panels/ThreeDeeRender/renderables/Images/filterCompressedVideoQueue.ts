@@ -23,7 +23,7 @@ import { isCompressedVideoKeyframe } from "./decodeImage";
  * keyframe arrives (which can be several seconds away for typical recordings, and is exactly the
  * post-seek "black screen / garbled image" symptom the GOP backfill in `videoSeekBackfill.ts`
  * also addresses). For codecs without inter-frame dependencies (or unrecognized formats), only
- * the newest message is needed — matching the long-standing `onlyLastByTopicMessage` behavior.
+ * the newest message is needed — matching the long-standing `latestMessagePerStream` behavior.
  *
  * The relative order of the kept messages is preserved so downstream handlers see the stream in
  * the same order it arrived.
@@ -38,8 +38,9 @@ export function filterCompressedVideoQueue(
   const originalIndex = new Map<MessageEvent<CompressedVideo>, number>();
   msgs.forEach((msg, index) => originalIndex.set(msg, index));
 
-  const msgsByTopic = _.groupBy(msgs, messageOutputChannelId);
-  const kept: MessageEvent<CompressedVideo>[] = Object.values(msgsByTopic).flatMap(filterTopic);
+  const messagesByChannel = _.groupBy(msgs, messageOutputChannelId);
+  const kept: MessageEvent<CompressedVideo>[] =
+    Object.values(messagesByChannel).flatMap(filterTopic);
 
   kept.sort((a, b) => (originalIndex.get(a) ?? 0) - (originalIndex.get(b) ?? 0));
   return kept;

@@ -19,7 +19,7 @@ import { RenderableLineList } from "./markers/RenderableLineList";
 import { cameraInfosEqual, normalizeCameraInfo, projectPixel } from "./projections";
 import type { AnyRendererSubscription, IRenderer } from "../IRenderer";
 import { BaseUserData, Renderable } from "../Renderable";
-import { PartialMessageEvent, SceneExtension, onlyLastByTopicMessage } from "../SceneExtension";
+import { PartialMessageEvent, SceneExtension, latestMessagePerStream } from "../SceneExtension";
 import { SettingsTreeEntry } from "../SettingsManager";
 import { makeRgba, rgbaToCssString, stringToRgba } from "../color";
 import { CAMERA_CALIBRATION_DATATYPES } from "../foxglove";
@@ -34,7 +34,7 @@ import {
   Vector3,
 } from "../ros";
 import { BaseSettings, fieldLineWidth, PRECISION_DISTANCE } from "../settings";
-import { topicIsConvertibleToSchema } from "../topicIsConvertibleToSchema";
+import { streamIsConvertibleToSchema } from "../streamIsConvertibleToSchema";
 import { makePose } from "../transforms";
 
 const log = Logger.getLogger(__filename);
@@ -101,30 +101,31 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
       {
         type: "schema",
         schemaNames: ROS_CAMERA_INFO_DATATYPES,
-        subscription: { handler: this.#handleCameraInfo, filterQueue: onlyLastByTopicMessage },
+        subscription: { handler: this.#handleCameraInfo, filterQueue: latestMessagePerStream },
       },
       {
         type: "schema",
         schemaNames: CAMERA_CALIBRATION_DATATYPES,
-        subscription: { handler: this.#handleCameraInfo, filterQueue: onlyLastByTopicMessage },
+        subscription: { handler: this.#handleCameraInfo, filterQueue: latestMessagePerStream },
       },
     ];
   }
 
   public override settingsNodes(): SettingsTreeEntry[] {
-    const configTopics = this.renderer.getTopicSettings();
+    const settingsByChannel = this.renderer.getStreamSettingsByChannel();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderStreams) {
+    for (const stream of this.renderer.renderStreams) {
       if (
         !(
-          topicIsConvertibleToSchema(topic, ROS_CAMERA_INFO_DATATYPES) ||
-          topicIsConvertibleToSchema(topic, CAMERA_CALIBRATION_DATATYPES)
+          streamIsConvertibleToSchema(stream, ROS_CAMERA_INFO_DATATYPES) ||
+          streamIsConvertibleToSchema(stream, CAMERA_CALIBRATION_DATATYPES)
         )
       ) {
         continue;
       }
-      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsCameraInfo>;
+      const config = (settingsByChannel.get(stream.channelId) ??
+        {}) as Partial<LayerSettingsCameraInfo>;
 
       const fields: SettingsTreeFields = {
         distance: {
@@ -154,12 +155,12 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
       };
 
       entries.push(
-        this.renderer.topicSettingsEntry(topic.channelId, {
+        this.renderer.streamSettingsEntry(stream.channelId, {
           icon: "Camera",
           fields,
           visible: config.visible ?? DEFAULT_SETTINGS.visible,
           handler,
-          order: topic.topic.toLocaleLowerCase(),
+          order: stream.topic.toLocaleLowerCase(),
         }),
       );
     }
@@ -168,20 +169,20 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
-    if (action.action !== "update" || fields.length !== 1) {
+    const { channelId, fields } = this.renderer.parseStreamSettingsPath(path);
+    if (channelId == undefined || action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = topicKey;
-    const renderable = this.renderables.get(topicName);
+
+    const renderable = this.renderables.get(channelId);
     if (renderable) {
       const { cameraInfo, receiveTime, originalMessage } = renderable.userData;
       if (cameraInfo) {
-        const settings = this.renderer.getTopicSettings()[topicName];
+        const settings = this.renderer.getStreamSettings(channelId);
         this.#updateCameraInfoRenderable(
           renderable,
           cameraInfo,
@@ -196,27 +197,27 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
   #handleCameraInfo = (
     messageEvent: PartialMessageEvent<IncomingCameraInfo | CameraCalibration>,
   ): void => {
-    const topic = this.renderer.getRenderStreamId(messageEvent);
+    const channelId = this.renderer.getRenderStreamId(messageEvent);
     const cameraInfo = normalizeCameraInfo(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
 
-    let renderable = this.renderables.get(topic);
+    let renderable = this.renderables.get(channelId);
     if (!renderable) {
       const messageTime = toNanoSec(cameraInfo.header.stamp);
       const frameId = this.renderer.normalizeFrameId(cameraInfo.header.frame_id);
 
       // Set the initial settings from default values merged with any user settings
-      const userSettings = this.renderer.getTopicSettings()[topic];
+      const userSettings = this.renderer.getStreamSettings(channelId);
       const settings = { ...DEFAULT_SETTINGS, ...userSettings };
 
-      renderable = new CameraInfoRenderable(topic, this.renderer, {
+      renderable = new CameraInfoRenderable(channelId, this.renderer, {
         receiveTime,
         messageTime,
         frameId,
         pose: makePose(),
-        settingsPath: this.renderer.getTopicSettingsPath(topic),
+        settingsPath: this.renderer.getStreamSettingsPath(channelId),
         settings,
-        streamId: topic,
+        streamId: channelId,
         cameraInfo: undefined,
         originalMessage: undefined,
         cameraModel: undefined,
@@ -224,7 +225,7 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
       });
 
       this.add(renderable);
-      this.renderables.set(topic, renderable);
+      this.renderables.set(channelId, renderable);
     }
 
     this.#updateCameraInfoRenderable(
@@ -250,7 +251,7 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
       newSettings.distance === prevSettings.distance &&
       newSettings.planarProjectionFactor === prevSettings.planarProjectionFactor &&
       newSettings.width === prevSettings.width;
-    const topic = renderable.userData.streamId;
+    const channelId = renderable.userData.streamId;
 
     renderable.userData.receiveTime = receiveTime;
     renderable.userData.messageTime = toNanoSec(cameraInfo.header.stamp);
@@ -269,7 +270,7 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
         } catch (errUnk) {
           const err = errUnk as Error;
           this.renderer.settings.errors.add(
-            this.renderer.getTopicSettingsPath(topic),
+            this.renderer.getStreamSettingsPath(channelId),
             CAMERA_MODEL,
             err.message,
           );
@@ -282,7 +283,7 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
         }
       } else {
         this.renderer.settings.errors.add(
-          this.renderer.getTopicSettingsPath(topic),
+          this.renderer.getStreamSettingsPath(channelId),
           CAMERA_MODEL,
           `P has length ${cameraInfo.P.length}, not a 3x4 matrix`,
         );
@@ -294,7 +295,10 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
       renderable.userData.cameraModel != undefined &&
       (!dataEqual || !settingsEqual || !renderable.userData.lines)
     ) {
-      this.renderer.settings.errors.remove(this.renderer.getTopicSettingsPath(topic), CAMERA_MODEL);
+      this.renderer.settings.errors.remove(
+        this.renderer.getStreamSettingsPath(channelId),
+        CAMERA_MODEL,
+      );
 
       // Synthesize a LINE_LIST marker to instantiate or update a RenderableLineList
       const marker = createLineListMarker(
@@ -303,7 +307,12 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
         renderable.userData.settings,
       );
       if (!renderable.userData.lines) {
-        renderable.userData.lines = new RenderableLineList(topic, marker, undefined, this.renderer);
+        renderable.userData.lines = new RenderableLineList(
+          channelId,
+          marker,
+          undefined,
+          this.renderer,
+        );
         renderable.add(renderable.userData.lines);
       } else {
         renderable.userData.lines.update(marker, undefined);

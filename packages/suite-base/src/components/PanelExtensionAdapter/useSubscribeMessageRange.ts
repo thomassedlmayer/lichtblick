@@ -31,7 +31,7 @@ export type UseSubscribeMessageRange = (args: SubscribeMessageRangeArgs) => () =
  */
 export function useSubscribeMessageRange(
   emitAlert?: MessageConverterAlertHandler,
-  config?: import("@lichtblick/suite-base/util/topicOutput").TopicOutputConfig,
+  config?: import("@lichtblick/suite-base/util/channelSettings").ChannelSettingsConfig,
   panelType?: string,
 ): UseSubscribeMessageRange {
   // useMessagePipelineGetter returns a stable getter, so it's safe to call it inside the callback without adding it to dependencies.

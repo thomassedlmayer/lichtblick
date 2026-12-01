@@ -6,12 +6,12 @@ import * as _ from "lodash-es";
 import { Immutable, SettingsTree, SettingsTreeNode } from "@lichtblick/suite";
 import { getTopicToSchemaNameMap } from "@lichtblick/suite-base/components/MessagePipeline/selectors";
 import { BuildSettingsTreeProps } from "@lichtblick/suite-base/components/PanelSettings/types";
-import { maybeCast } from "@lichtblick/suite-base/util/maybeCast";
 import {
   getConverterId,
   outputSettingsPath,
   resolveOutputConfig,
-} from "@lichtblick/suite-base/util/topicOutput";
+} from "@lichtblick/suite-base/util/channelSettings";
+import { maybeCast } from "@lichtblick/suite-base/util/maybeCast";
 
 export const buildSettingsTree = ({
   config,

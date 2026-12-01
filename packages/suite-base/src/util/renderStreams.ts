@@ -8,8 +8,8 @@ import * as _ from "lodash-es";
 
 import { Channel, Topic, TopicOutput, TopicOutputDescriptor } from "@lichtblick/suite";
 
+import { outputSettingsPath } from "./channelSettings";
 import { advertisedChannels } from "./channels";
-import { outputSettingsPath } from "./topicOutput";
 
 export type RenderStream = TopicOutputDescriptor & {
   channelId: string;

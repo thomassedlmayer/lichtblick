@@ -181,8 +181,8 @@ export class ImageRenderable extends Renderable<ImageUserData> {
   readonly #codecByFormat = new Map<string, VideoCodec | undefined>();
   #codec: VideoCodec | undefined;
 
-  public constructor(topicName: string, renderer: IRenderer, userData: ImageUserData) {
-    super(topicName, renderer, userData);
+  public constructor(channelId: string, renderer: IRenderer, userData: ImageUserData) {
+    super(channelId, renderer, userData);
   }
 
   protected isDisposed(): boolean {

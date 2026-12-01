@@ -7,12 +7,12 @@ import memoizeWeak from "memoize-weak";
 import { Subscription } from "@lichtblick/suite";
 import { InternalSubscribePayload, Topic } from "@lichtblick/suite-base/players/types";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
+import { getConverterId } from "@lichtblick/suite-base/util/channelSettings";
 import {
   channelCatalog,
   nativeChannelId,
   resolveChannelSubscription,
 } from "@lichtblick/suite-base/util/channels";
-import { getConverterId } from "@lichtblick/suite-base/util/topicOutput";
 
 export type ResolvedSubscription = {
   /** Effective public options, with a virtual selector resolved to its native input. */

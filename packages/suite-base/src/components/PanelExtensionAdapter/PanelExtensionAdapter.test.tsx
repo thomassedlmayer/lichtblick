@@ -32,8 +32,8 @@ import { AdvertiseOptions } from "@lichtblick/suite-base/players/types";
 import * as PanelStateContextProvider from "@lichtblick/suite-base/providers/PanelStateContextProvider";
 import PanelSetup, { Fixture } from "@lichtblick/suite-base/stories/PanelSetup";
 import ThemeProvider from "@lichtblick/suite-base/theme/ThemeProvider";
+import { getConverterId } from "@lichtblick/suite-base/util/channelSettings";
 import { convertedChannelId } from "@lichtblick/suite-base/util/channels";
-import { getConverterId } from "@lichtblick/suite-base/util/topicOutput";
 
 import PanelExtensionAdapter from "./PanelExtensionAdapter";
 import { BuiltinPanelExtensionContext } from "./types";
@@ -235,7 +235,7 @@ describe("PanelExtensionAdapter", () => {
     const keyB = descriptors[1]!.channelId;
     const initialConfig = {
       topics: { "/objects": { color: "red" } },
-      topicOutputs: { "/objects": { [keyB]: { size: 2 } } },
+      channelSettings: { "/objects": { [keyB]: { size: 2 } } },
     };
     const saveConfig = jest.fn();
     const initPanel = (context: BuiltinPanelExtensionContext) => {
@@ -283,12 +283,12 @@ describe("PanelExtensionAdapter", () => {
         config: typeof initialConfig,
       ) => typeof initialConfig;
       const saved = update(initialConfig);
-      expect(saved.topicOutputs["/objects"][keyA]).toEqual({
+      expect(saved.channelSettings["/objects"][keyA]).toEqual({
         size: 7,
         color: "red",
         normalized: true,
       });
-      expect(saved.topicOutputs["/objects"][keyB]).toEqual({ size: 2 });
+      expect(saved.channelSettings["/objects"][keyB]).toEqual({ size: 2 });
       expect(saved.topics).toEqual(initialConfig.topics);
     });
     expect(order).toEqual(handlesTopicOutputSettings ? ["native"] : ["native", "converter"]);

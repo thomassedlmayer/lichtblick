@@ -10,8 +10,8 @@ import {
   PanelStateStore,
 } from "@lichtblick/suite-base/context/PanelStateContext";
 import PlayerBuilder from "@lichtblick/suite-base/testing/builders/PlayerBuilder";
+import { getConverterId } from "@lichtblick/suite-base/util/channelSettings";
 import { maybeCast } from "@lichtblick/suite-base/util/maybeCast";
-import { getConverterId } from "@lichtblick/suite-base/util/topicOutput";
 import { BasicBuilder } from "@lichtblick/test-builders";
 
 jest.mock("@lichtblick/suite-base/util/maybeCast");
@@ -93,7 +93,7 @@ describe("buildSettingsTree", () => {
       },
     };
     const config = {
-      topicOutputs: {
+      channelSettings: {
         "/objects": { [descriptor.channelId]: { label: "saved" } },
       },
     };
@@ -123,7 +123,7 @@ describe("buildSettingsTree", () => {
       "sibling",
     );
     expect(nodes.topics.children["/objects"].children["opaque:output"]).toEqual({ visible: true });
-    expect(config.topicOutputs["/objects"]).toEqual({
+    expect(config.channelSettings["/objects"]).toEqual({
       [descriptor.channelId]: { label: "saved" },
     });
   });

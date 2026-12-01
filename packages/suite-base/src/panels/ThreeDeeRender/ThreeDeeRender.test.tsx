@@ -49,7 +49,7 @@ const createMockRenderer = (overrides?: Record<string, any>) => {
     dispose: jest.fn(),
     config: {} as RendererConfig,
     updateConfig: jest.fn<void, [(draft: RendererConfig) => void]>(),
-    setTopicSettings: jest.fn<void, [RendererConfig, string, Record<string, unknown>]>(),
+    setStreamSettings: jest.fn<void, [RendererConfig, string, Record<string, unknown>]>(),
     renderStreams: [],
     setTopics: jest.fn(),
     setParameters: jest.fn(),
@@ -237,13 +237,13 @@ describe("ThreeDeeRender", () => {
         customRenderer.config = produce(customRenderer.config, update);
         customRenderer.emit("configChange", customRenderer);
       });
-      customRenderer.setTopicSettings = jest.fn((draft, _channelId, settings) => {
-        draft.topicOutputs!["/input"]![key] = settings;
+      customRenderer.setStreamSettings = jest.fn((draft, _channelId, settings) => {
+        draft.channelSettings!["/input"]![key] = settings;
       });
       customRenderer.settings.handleAction.mockImplementation(() => {
         order.push("default");
         customRenderer.updateConfig((draft) => {
-          draft.topicOutputs!["/input"]![key] = {
+          draft.channelSettings!["/input"]![key] = {
             size: 7, color: "red",
           } as NonNullable<RendererConfig["topics"][string]>;
         });
@@ -253,7 +253,7 @@ describe("ThreeDeeRender", () => {
       const context = createMockContext({
         subscribe,
         initialState: {
-          topicOutputs: { "/input": { sibling: { size: 2 } } },
+          channelSettings: { "/input": { sibling: { size: 2 } } },
         },
       });
       render(<ThreeDeeRender {...setup({ interfaceMode }, context)} />);
@@ -275,7 +275,7 @@ describe("ThreeDeeRender", () => {
       });
       expect(order).toEqual(["default", "converter"]);
       expect(handler).toHaveBeenCalledTimes(1);
-      expect(customRenderer.config.topicOutputs!["/input"]).toEqual({
+      expect(customRenderer.config.channelSettings!["/input"]).toEqual({
         sibling: { size: 2 },
         [key]: { size: 7, defaultValue: true, normalized: true },
       });

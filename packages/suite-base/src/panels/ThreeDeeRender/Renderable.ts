@@ -68,7 +68,7 @@ export class Renderable<
       userData.topic ??
       (userData.streamId == undefined
         ? undefined
-        : (renderer?.getStreamTopic(userData.streamId) ?? userData.streamId));
+        : (renderer?.getStreamTopicName(userData.streamId) ?? userData.streamId));
   }
 
   /**

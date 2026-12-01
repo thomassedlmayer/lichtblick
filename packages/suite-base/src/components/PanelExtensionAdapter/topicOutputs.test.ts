@@ -9,7 +9,7 @@ import { convertedChannelId, nativeChannelId } from "@lichtblick/suite-base/util
 import { collateTopicSchemaConversions, convertMessage } from "./messageProcessing";
 import { createMessageRangeIterator } from "./messageRangeIterator";
 import { initRenderStateBuilder, BuilderRenderStateInput } from "./renderState";
-import { onlyLastByTopicMessage } from "../../panels/ThreeDeeRender/SceneExtension";
+import { latestMessagePerStream } from "../../panels/ThreeDeeRender/SceneExtension";
 
 const original: MessageEvent = {
   topic: "/objects",
@@ -111,7 +111,7 @@ describe("independent converter outputs", () => {
     const keyA = convertedChannelId(nativeChannelId(original.topic, "Objects"), "A");
     const config = {
       topics: { [original.topic]: original.topicConfig },
-      topicOutputs: { [original.topic]: { [keyA]: { size: 7 } } },
+      channelSettings: { [original.topic]: { [keyA]: { size: 7 } } },
     };
     const outputs: MessageEvent[] = [];
     convertMessage(original, topicSchemaConverters, outputs, undefined, {
@@ -132,7 +132,7 @@ describe("independent converter outputs", () => {
     });
     expect(outputs[0]?.originalMessageEvent).toBe(original);
     expect(original.topicConfig).toEqual({ legacy: true });
-    expect(onlyLastByTopicMessage([original, ...outputs, ...outputs])).toHaveLength(3);
+    expect(latestMessagePerStream([original, ...outputs, ...outputs])).toHaveLength(3);
   });
 
   it("samples each advertised native and converted channel independently", () => {
@@ -141,7 +141,7 @@ describe("independent converter outputs", () => {
       channelId,
     }));
     const latest = messages.map((message) => ({ ...message, receiveTime: { sec: 2, nsec: 0 } }));
-    expect(onlyLastByTopicMessage([...messages, ...latest])).toEqual(latest);
+    expect(latestMessagePerStream([...messages, ...latest])).toEqual(latest);
   });
 
   it("does not substitute an unavailable explicit converter, including same-schema conversions", () => {

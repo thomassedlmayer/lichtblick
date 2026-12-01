@@ -25,12 +25,12 @@ export class RenderableTriangleList extends RenderableMarker {
   #mesh: THREE.Mesh<DynamicBufferGeometry, THREE.MeshStandardMaterial>;
 
   public constructor(
-    topic: string,
+    channelId: string,
     marker: Marker,
     receiveTime: bigint | undefined,
     renderer: Renderer,
   ) {
-    super(topic, marker, receiveTime, renderer);
+    super(channelId, marker, receiveTime, renderer);
 
     this.#mesh = new THREE.Mesh(
       new DynamicBufferGeometry(),

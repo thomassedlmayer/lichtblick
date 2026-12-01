@@ -6,9 +6,9 @@ import * as _ from "lodash-es";
 import { Immutable, SettingsTreeAction, TopicOutputDescriptor } from "@lichtblick/suite";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
 
-export type TopicOutputConfig = {
+export type ChannelSettingsConfig = {
   topics?: Readonly<Record<string, unknown>>;
-  topicOutputs?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  channelSettings?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 };
 
 export function getConverterId(converter: Immutable<InstalledMessageConverter>): string {
@@ -44,7 +44,7 @@ export function outputSettingsPath(descriptor: Immutable<TopicOutputDescriptor>)
 
 /** Always return independent mutable settings; reading never writes to the layout. */
 export function resolveOutputConfig(
-  config: TopicOutputConfig | undefined,
+  config: ChannelSettingsConfig | undefined,
   descriptor: Immutable<TopicOutputDescriptor>,
   defaults?: unknown,
   panelDefaults?: unknown,
@@ -52,7 +52,7 @@ export function resolveOutputConfig(
   const override =
     descriptor.channelId == undefined
       ? undefined
-      : config?.topicOutputs?.[descriptor.topic]?.[descriptor.channelId];
+      : config?.channelSettings?.[descriptor.topic]?.[descriptor.channelId];
   return _.merge(
     {},
     panelDefaults,

@@ -67,14 +67,14 @@ export const POINT_CLOUD_REQUIRED_FIELDS = ["x", "y", "z"];
 
 /**
  * Creates settings node for Point cloud and scan topics
- * @param topic - topic to get settings node for
- * @param messageFields - message fields or required fields for the topic
- * @param config - current topic settings
+ * @param stream - stream to get settings node for
+ * @param messageFields - message fields or required fields for the stream
+ * @param config - current stream settings
  * @param defaultSettings - (optional) default settings to use
- * @returns  - settings node for the topic
+ * @returns  - settings node for the stream
  */
 export function pointSettingsNode(
-  topic: RenderStream,
+  stream: RenderStream,
   messageFields: string[],
   config: Partial<LayerSettingsPointExtension>,
   defaultSettings: LayerSettingsPointExtension = DEFAULT_POINT_SETTINGS,
@@ -85,8 +85,8 @@ export function pointSettingsNode(
 
   const checkColorsForDatatypes = (pointCloudDatatypes: Set<string>): boolean => {
     return (
-      pointCloudDatatypes.has(topic.schemaName) ||
-      (topic.convertibleTo ?? []).some((item) => pointCloudDatatypes.has(item))
+      pointCloudDatatypes.has(stream.schemaName) ||
+      (stream.convertibleTo ?? []).some((item) => pointCloudDatatypes.has(item))
     );
   };
 
@@ -101,7 +101,7 @@ export function pointSettingsNode(
   });
 
   const node: SettingsTreeNode = {
-    order: topic.topic.toLocaleLowerCase(),
+    order: stream.topic.toLocaleLowerCase(),
     visible: config.visible ?? defaultSettings.visible,
     fields: {
       pointSize: {
@@ -140,13 +140,13 @@ export function pointSettingsNode(
 
 /**
  * Creates a THREE.Points object for a point cloud and scan messages
- * @param topic - topic name string for naming geometry
+ * @param channelId - stream identity for naming geometry
  * @param usage - THREE draw usage (ex: THREE.StaticDrawUsage)
  * @returns
  */
-export function createGeometry(topic: string, usage: THREE.Usage): DynamicBufferGeometry {
+export function createGeometry(channelId: string, usage: THREE.Usage): DynamicBufferGeometry {
   const geometry = new DynamicBufferGeometry(usage);
-  geometry.name = `${topic}:PointScans:geometry`;
+  geometry.name = `${channelId}:PointScans:geometry`;
   geometry.createAttribute("position", Float32Array, 3);
   geometry.createAttribute("color", Uint8Array, 4, true);
   return geometry;

@@ -325,7 +325,7 @@ channelId?: string;
 channelId?: string;
 converterId?: string;
 resolvedConversions?: TopicSchemaConversions;
-config?: TopicOutputConfig;
+config?: ChannelSettingsConfig;
 panelType?: string;
 
 // BuiltinPanelExtensionContext extends the settings editor internally
@@ -343,7 +343,7 @@ fixtures.
 
 Sources: [IRenderer.ts](packages/suite-base/src/panels/ThreeDeeRender/IRenderer.ts),
 [renderStreams.ts](packages/suite-base/src/util/renderStreams.ts),
-and [topicOutput.ts](packages/suite-base/src/util/topicOutput.ts).
+and [channelSettings.ts](packages/suite-base/src/util/channelSettings.ts).
 
 ### Configuration storage
 
@@ -352,12 +352,15 @@ and [topicOutput.ts](packages/suite-base/src/util/topicOutput.ts).
 topics: Record<string, Partial<BaseSettings> | undefined>;
 
 // Current: topics remains; this is added
-topicOutputs?: Record<string, Record<string, Partial<BaseSettings>>>;
+channelSettings?: Record<string, Record<string, Partial<BaseSettings>>>;
 ```
 
-The added storage is `topicOutputs[realTopic][channelId]`. Native channels and
+The added storage is `channelSettings[realTopic][channelId]`. Native channels and
 converter outputs use their advertised channel IDs for both runtime addressing
 and saved overrides; the real topic remains the outer grouping key.
+`channelSettings` includes native and converted channels. `SettingsTree.topicOutputs`
+is a separate descriptor list for settings-editor integration; it does not store
+channel settings.
 
 Output-specific settings nodes use paths shaped as
 `["topics", realTopic, channelId, ...]`. Editing a grouped native output creates
@@ -378,28 +381,66 @@ from `main` retain their real-topic selections and topic-based annotation
 configuration. Real-topic selections keep their established first supported
 output behavior; channel selections address one exact stream.
 
-### Added renderer boundary methods
+### Renderer interface changes
 
-These methods have no equivalent output-aware contract on `main`:
+On `main`, renderables read settings from `config.topics[realTopic]` and construct
+settings paths from topic names. The internal `IRenderer` interface adds the
+following members to address individual native channels and converter outputs:
 
 ```ts
 readonly renderStreams: readonly RenderStream[];
-getTopicSettings(): Readonly<Record<string, Partial<BaseSettings> | undefined>>;
+getStreamSettings(channelId: string): Partial<BaseSettings> | undefined;
+getStreamSettingsByChannel(): ReadonlyMap<string, Partial<BaseSettings>>;
 getRenderStreamId(event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">): string;
-getStreamTopic(channelId: string): string;
-resolveTopicOutput(key: string | undefined, schemas: ReadonlySet<string>): string | undefined;
-getTopicLabel(key: string): string;
-getTopicSettingsPath(channelId: string): string[];
-topicSettingsPathInfo(path: readonly string[]): { key: string; fields: string[] };
-saveTopicSetting(path: readonly string[], value: unknown): void;
-setTopicSettings(draft: RendererConfig, key: string, settings: Partial<BaseSettings>): void;
+getStreamTopicName(channelId: string): string;
+resolveStreamSelection(selection: string | undefined, schemas: ReadonlySet<string>): string | undefined;
+getStreamLabel(channelId: string): string;
+getStreamSettingsPath(channelId: string): string[];
+parseStreamSettingsPath(path: readonly string[]): {
+  channelId: string | undefined; topicName: string; fields: string[];
+};
+saveStreamSettingFromPath(path: readonly string[], value: unknown): void;
+setStreamSettings(draft: RendererConfig, channelId: string, settings: Partial<BaseSettings>): void;
 ```
 
-`getTopicSettings()` includes main's saved topic-name entries plus effective
-settings indexed by channel ID. `getTopicLabel()` resolves a channel ID.
-`setTopicSettings()` and `saveTopicSetting()` persist grouped outputs under
-`topicOutputs[realTopic][channelId]`, while preserving topic-based storage for
-lone native streams without an existing override.
+Existing members map to the resulting interface as follows:
+
+| Member on `main` | Status | Retained member or replacement |
+| --- | --- | --- |
+| `topics` | Retained | `topics` continues to expose the advertised topic metadata. |
+| `topicsByName` | Removed | `renderStreams` exposes stream descriptors. `Renderer` indexes them internally by channel ID; `getRenderStreamId(event)` resolves an event's stream identity. There is no public replacement map keyed by topic name. |
+| `setTopics(topics)` | Extended | `setTopics(topics, channels?)` also accepts the advertised channel catalog. |
+| `handleSeek(oldTimeNs, allFrames?)` | Simplified | `handleSeek(oldTimeNs)` retains seek handling. The optional `allFrames` argument is removed without a replacement argument. |
+
+Other existing `IRenderer` members retain their signatures. The added stream
+helpers replace direct access patterns used by renderables on `main`, rather
+than replacing existing methods with those names:
+
+| Access pattern on `main` | Resulting member or operation |
+| --- | --- |
+| Use `event.topic` as the renderable identity. | `getRenderStreamId(event)` resolves the channel ID; `getStreamTopicName(channelId)` retrieves the real topic for grouping and inspection. |
+| Read `config.topics[realTopic]` for renderable settings. | `getStreamSettings(channelId)` returns effective settings for one stream; `getStreamSettingsByChannel()` supports batch lookup. The configuration resolver applies real-topic inheritance. |
+| Use a real-topic selection directly. | `resolveStreamSelection(selection, schemas)` resolves main's real-topic selections while retaining exact channel selections. |
+| Use the real topic as the settings label. | `getStreamLabel(channelId)` supplies the appropriate topic or output label. |
+| Construct `["topics", realTopic, ...fields]` paths and settings entries in each extension. | `getStreamSettingsPath(channelId)` and `streamSettingsEntry(channelId, node)` construct the stream's path and node metadata. |
+| Extract the topic and relative fields directly from an action path. | `parseStreamSettingsPath(path)` returns the channel ID, real topic and relative fields explicitly. |
+| Save settings directly into `config.topics[realTopic]`. | `saveStreamSettingFromPath(path, value)` saves an individual edit; `setStreamSettings(draft, channelId, settings)` writes effective stream settings to the appropriate topic or channel storage. |
+
+`getStreamSettings(channelId)` returns effective settings for one advertised
+stream. `getStreamSettingsByChannel()` provides a cached channel-only map for
+batch consumers. Main's real-topic defaults remain in `config.topics` and are
+applied by the configuration resolver; they are not mixed into channel lookup.
+Topic names, channel IDs and field names can therefore overlap without selecting
+a different stream's defaults. Unchanged effective settings retain their object
+identity across unrelated configuration or catalog updates.
+
+`getStreamLabel()` resolves a channel ID. `setStreamSettings()` persists grouped
+outputs under `channelSettings[realTopic][channelId]`, while preserving topic-based
+storage for lone native streams without an existing override.
+`parseStreamSettingsPath()` returns the channel ID, real topic name and relative
+fields explicitly. `saveStreamSettingFromPath()` applies edits at that boundary,
+including main's topic storage and parameter-backed URDF settings. Parameter
+settings are read directly from their saved configuration, outside channel lookup.
 
 On `main`, the renderer consumes `Topic` entries and indexes them by real topic
 name in `topicsByName`. Renderables use `MessageEvent.topic` to identify their
@@ -420,6 +461,9 @@ Panels use the catalog's opaque virtual IDs directly in subscriptions.
 `Renderer` indexes streams by channel ID. ID-free events use logical topic/schema
 and converter identity; ambiguous logical matches do not choose a native channel.
 Schema handlers remain schema-based, while renderable state uses channel IDs.
+Internal stream renderables, annotation synchronization state and field caches
+use stream or channel names for those identities; topic names remain the basis
+for transport grouping, labels and main-layout configuration.
 Renderable user data gains `streamId` for state and settings lookup. Its existing
 `topic` field continues to hold the real topic name for picking and Object Details.
 
@@ -432,7 +476,7 @@ independent settings and visibility.
 Unavailable explicit channel selections remain unavailable instead of choosing
 a sibling output. Channel removal or a missing converter leaves saved overrides
 and explicit selections intact. If the same channel returns, its settings apply
-again. Runtime queue filtering and latest-message reduction also use advertised
+again. `latestMessagePerStream()` and compressed-video queue filtering use advertised
 channel IDs, falling back to logical topic/schema and converter identity for
 providers without IDs; producers sharing a topic do not displace each other.
 
@@ -454,9 +498,9 @@ renderable and save settings directly into `config.topics[realTopic]`.
 The current implementation constructs settings nodes, renderable paths and errors
 at each render stream's canonical `settingsPath`. Output groups use
 `["topics", realTopic, channelId]`, while a lone native stream retains
-`["topics", realTopic]`. `topicSettingsEntry()` supplies the path, display label
+`["topics", realTopic]`. `streamSettingsEntry()` supplies the path, display label
 and converter badge. Handlers receive actions at those paths and use
-`topicSettingsPathInfo()` to identify the stream and relative field path.
+`parseStreamSettingsPath()` to identify the stream and relative field path.
 `SettingsManager` registers the supplied paths directly and dispatches actions
 without changing their discriminators or paths.
 
@@ -544,7 +588,7 @@ annotation settings, channel-keyed persistence, and paused-frame reconversion.
 Useful entry points:
 
 - [Renderer settings, selections and persistence](packages/suite-base/src/panels/ThreeDeeRender/Renderer.test.ts)
-- [Output settings and identity](packages/suite-base/src/util/topicOutput.test.ts)
+- [Output settings and identity](packages/suite-base/src/util/channelSettings.test.ts)
 - [Converter output configuration and sampling](packages/suite-base/src/components/PanelExtensionAdapter/topicOutputs.test.ts)
 - [Paused-frame and history reconversion](packages/suite-base/src/components/PanelExtensionAdapter/renderState.test.ts)
 - [Independent video queues](packages/suite-base/src/panels/ThreeDeeRender/renderables/Images/filterCompressedVideoQueue.test.ts)

@@ -9,6 +9,10 @@ import { SceneEntity, SceneEntityDeletion, SceneEntityDeletionType } from "@foxg
 
 import { toNanoSec } from "@lichtblick/rostime";
 
+import type { IRenderer } from "../IRenderer";
+import { BaseUserData, Renderable } from "../Renderable";
+import { LayerSettingsEntity } from "../settings";
+import { updatePose } from "../updatePose";
 import { PrimitivePool } from "./primitives/PrimitivePool";
 import { RenderableArrows } from "./primitives/RenderableArrows";
 import { RenderableCubes } from "./primitives/RenderableCubes";
@@ -20,14 +24,10 @@ import { RenderableTexts } from "./primitives/RenderableTexts";
 import { RenderableTriangles } from "./primitives/RenderableTriangles";
 import { ALL_PRIMITIVE_TYPES, PrimitiveType } from "./primitives/constants";
 import { missingTransformMessage, MISSING_TRANSFORM } from "./transforms";
-import type { IRenderer } from "../IRenderer";
-import { BaseUserData, Renderable } from "../Renderable";
-import { LayerSettingsEntity } from "../settings";
-import { updatePose } from "../updatePose";
 
 const INVALID_DELETION_TYPE = "INVALID_DELETION_TYPE";
 
-export type EntityTopicUserData = BaseUserData & {
+export type EntityStreamUserData = BaseUserData & {
   streamId: string;
   settings: LayerSettingsEntity;
 };
@@ -54,7 +54,7 @@ const PRIMITIVE_KEYS = {
   [PrimitiveType.TRIANGLES]: "triangles",
 } as const;
 
-export class TopicEntities extends Renderable<EntityTopicUserData> {
+export class StreamEntities extends Renderable<EntityStreamUserData> {
   public override pickable = false;
   #renderablesById = new Map<string, EntityRenderables>();
 
@@ -62,7 +62,7 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
     name: string,
     private primitivePool: PrimitivePool,
     renderer: IRenderer,
-    userData: EntityTopicUserData,
+    userData: EntityStreamUserData,
   ) {
     super(name, renderer, userData);
   }
@@ -73,7 +73,7 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
   }
 
   public updateSettings(): void {
-    // Updates each individual primitive renderable using the current topic settings
+    // Updates each individual primitive renderable using the current stream settings
     for (const renderables of this.#renderablesById.values()) {
       for (const renderable of Object.values(renderables)) {
         renderable.updateSettings(this.userData.settings);
@@ -122,17 +122,17 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
           srcTime,
         );
         renderable.visible = updated;
-        const topic = this.userData.streamId;
+        const channelId = this.userData.streamId;
         if (!updated) {
           const message = missingTransformMessage(renderFrameId, fixedFrameId, frameId);
           this.renderer.settings.errors.add(
-            this.renderer.getTopicSettingsPath(topic),
+            this.renderer.getStreamSettingsPath(channelId),
             MISSING_TRANSFORM,
             message,
           );
         } else {
           this.renderer.settings.errors.remove(
-            this.renderer.getTopicSettingsPath(topic),
+            this.renderer.getStreamSettingsPath(channelId),
             MISSING_TRANSFORM,
           );
         }

@@ -186,7 +186,7 @@ export type RendererConfig = {
   transforms: Record<string, Partial<LayerSettingsTransform> | undefined>;
   /** topicName -> settings */
   topics: Record<string, Partial<BaseSettings> | undefined>;
-  topicOutputs?: Record<string, Record<string, Partial<BaseSettings>>>;
+  channelSettings?: Record<string, Record<string, Partial<BaseSettings>>>;
   /** instanceId -> settings */
   layers: Record<string, Partial<CustomLayerSettings> | undefined>;
 
@@ -242,6 +242,13 @@ export type AddMessageEventOptions = {
   inBatch: boolean;
 };
 
+/** A settings path identifies an advertised stream or main's real-topic storage. */
+export type StreamSettingsPath = {
+  channelId: string | undefined;
+  topicName: string;
+  fields: string[];
+};
+
 export interface IRenderer extends EventEmitter<RendererEvents> {
   readonly interfaceMode: InterfaceMode;
   readonly gl: THREE.WebGLRenderer;
@@ -255,18 +262,26 @@ export interface IRenderer extends EventEmitter<RendererEvents> {
   // [{ name, datatype }]
   topics: ReadonlyArray<Topic> | undefined;
   readonly renderStreams: readonly import("@lichtblick/suite-base/util/renderStreams").RenderStream[];
-  getTopicSettings(): Readonly<Record<string, Partial<BaseSettings> | undefined>>;
+  getStreamSettingsByChannel(): ReadonlyMap<string, Partial<BaseSettings>>;
+  getStreamSettings(channelId: string): Partial<BaseSettings> | undefined;
   getRenderStreamId(
     event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">,
   ): string;
-  getStreamTopic(key: string): string;
-  resolveTopicOutput(key: string | undefined, schemas: ReadonlySet<string>): string | undefined;
-  getTopicLabel(key: string): string;
-  getTopicSettingsPath(key: string): string[];
-  topicSettingsPathInfo(path: readonly string[]): { key: string; fields: string[] };
-  topicSettingsEntry(key: string, node: SettingsTreeEntry["node"]): SettingsTreeEntry;
-  saveTopicSetting(path: readonly string[], value: unknown): void;
-  setTopicSettings(draft: RendererConfig, key: string, settings: Partial<BaseSettings>): void;
+  getStreamTopicName(channelId: string): string;
+  resolveStreamSelection(
+    selection: string | undefined,
+    schemas: ReadonlySet<string>,
+  ): string | undefined;
+  getStreamLabel(channelId: string): string;
+  getStreamSettingsPath(channelId: string): string[];
+  parseStreamSettingsPath(path: readonly string[]): StreamSettingsPath;
+  streamSettingsEntry(channelId: string, node: SettingsTreeEntry["node"]): SettingsTreeEntry;
+  saveStreamSettingFromPath(path: readonly string[], value: unknown): void;
+  setStreamSettings(
+    draft: RendererConfig,
+    channelId: string,
+    settings: Partial<BaseSettings>,
+  ): void;
 
   // parameterKey -> parameterValue
   parameters: ReadonlyMap<string, ParameterValue> | undefined;

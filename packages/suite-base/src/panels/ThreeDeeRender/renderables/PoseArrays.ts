@@ -19,7 +19,7 @@ import { createArrowMarker } from "./Poses";
 import type { AnyRendererSubscription, IRenderer } from "../IRenderer";
 import { BaseUserData, Renderable } from "../Renderable";
 import {
-  onlyLastByTopicMessage,
+  latestMessagePerStream,
   PartialMessage,
   PartialMessageEvent,
   SceneExtension,
@@ -45,7 +45,7 @@ import {
   fieldScaleVec3,
   fieldSize,
 } from "../settings";
-import { topicIsConvertibleToSchema } from "../topicIsConvertibleToSchema";
+import { streamIsConvertibleToSchema } from "../streamIsConvertibleToSchema";
 import { makePose, Pose } from "../transforms";
 import { RenderableArrow } from "./markers/RenderableArrow";
 import { RenderableLineStrip } from "./markers/RenderableLineStrip";
@@ -156,37 +156,38 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
       {
         type: "schema",
         schemaNames: POSE_ARRAY_DATATYPES,
-        subscription: { handler: this.#handlePoseArray, filterQueue: onlyLastByTopicMessage },
+        subscription: { handler: this.#handlePoseArray, filterQueue: latestMessagePerStream },
       },
       {
         type: "schema",
         schemaNames: POSES_IN_FRAME_DATATYPES,
-        subscription: { handler: this.#handlePosesInFrame, filterQueue: onlyLastByTopicMessage },
+        subscription: { handler: this.#handlePosesInFrame, filterQueue: latestMessagePerStream },
       },
       {
         type: "schema",
         schemaNames: NAV_PATH_DATATYPES,
-        subscription: { handler: this.#handleNavPath, filterQueue: onlyLastByTopicMessage },
+        subscription: { handler: this.#handleNavPath, filterQueue: latestMessagePerStream },
       },
     ];
   }
 
   public override settingsNodes(): SettingsTreeEntry[] {
-    const configTopics = this.renderer.getTopicSettings();
+    const settingsByChannel = this.renderer.getStreamSettingsByChannel();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderStreams) {
+    for (const stream of this.renderer.renderStreams) {
       if (
         !(
-          topicIsConvertibleToSchema(topic, POSE_ARRAY_DATATYPES) ||
-          topicIsConvertibleToSchema(topic, NAV_PATH_DATATYPES) ||
-          topicIsConvertibleToSchema(topic, POSES_IN_FRAME_DATATYPES)
+          streamIsConvertibleToSchema(stream, POSE_ARRAY_DATATYPES) ||
+          streamIsConvertibleToSchema(stream, NAV_PATH_DATATYPES) ||
+          streamIsConvertibleToSchema(stream, POSES_IN_FRAME_DATATYPES)
         )
       ) {
         continue;
       }
-      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsPoseArray>;
-      const displayType = config.type ?? getDefaultType(topic);
+      const config = (settingsByChannel.get(stream.channelId) ??
+        {}) as Partial<LayerSettingsPoseArray>;
+      const displayType = config.type ?? getDefaultType(stream);
       const { axisScale, lineWidth } = config;
       const arrowScale = config.arrowScale ?? DEFAULT_ARROW_SCALE;
       const gradient = config.gradient ?? DEFAULT_GRADIENT_STR;
@@ -225,9 +226,9 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
       }
 
       entries.push(
-        this.renderer.topicSettingsEntry(topic.channelId, {
-          label: this.renderer.getTopicLabel(topic.channelId),
-          icon: topicIsConvertibleToSchema(topic, NAV_PATH_DATATYPES) ? "Timeline" : "Flag",
+        this.renderer.streamSettingsEntry(stream.channelId, {
+          label: this.renderer.getStreamLabel(stream.channelId),
+          icon: streamIsConvertibleToSchema(stream, NAV_PATH_DATATYPES) ? "Timeline" : "Flag",
           fields,
           visible: config.visible ?? DEFAULT_SETTINGS.visible,
           handler,
@@ -239,21 +240,21 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
-    if (action.action !== "update" || fields.length !== 1) {
+    const { channelId, fields } = this.renderer.parseStreamSettingsPath(path);
+    if (channelId == undefined || action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = topicKey;
-    const renderable = this.renderables.get(topicName);
+
+    const renderable = this.renderables.get(channelId);
     if (renderable) {
-      const settings = this.renderer.getTopicSettings()[topicName];
+      const settings = this.renderer.getStreamSettings(channelId);
       const defaultType = {
         type: getDefaultType(
-          this.renderer.renderStreams.find((entry) => entry.channelId === topicName),
+          this.renderer.renderStreams.find((entry) => entry.channelId === channelId),
         ),
       };
       this.#updatePoseArrayRenderable(
@@ -304,30 +305,30 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
   };
 
   #addPoseArray(
-    topic: string,
+    channelId: string,
     poseArrayMessage: PoseArray,
     originalMessage: Record<string, RosValue>,
     receiveTime: bigint,
   ): void {
-    let renderable = this.renderables.get(topic);
+    let renderable = this.renderables.get(channelId);
     if (!renderable) {
       // Set the initial settings from default values merged with any user settings
-      const userSettings = this.renderer.getTopicSettings()[topic];
+      const userSettings = this.renderer.getStreamSettings(channelId);
       const defaultType = {
         type: getDefaultType(
-          this.renderer.renderStreams.find((entry) => entry.channelId === topic),
+          this.renderer.renderStreams.find((entry) => entry.channelId === channelId),
         ),
       };
       const settings = { ...DEFAULT_SETTINGS, ...defaultType, ...userSettings };
 
-      renderable = new PoseArrayRenderable(topic, this.renderer, {
+      renderable = new PoseArrayRenderable(channelId, this.renderer, {
         receiveTime,
         messageTime: toNanoSec(poseArrayMessage.header.stamp),
         frameId: this.renderer.normalizeFrameId(poseArrayMessage.header.frame_id),
         pose: makePose(),
-        settingsPath: this.renderer.getTopicSettingsPath(topic),
+        settingsPath: this.renderer.getStreamSettingsPath(channelId),
         settings,
-        streamId: topic,
+        streamId: channelId,
         poseArrayMessage,
         originalMessage,
         axes: [],
@@ -335,7 +336,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
       });
 
       this.add(renderable);
-      this.renderables.set(topic, renderable);
+      this.renderables.set(channelId, renderable);
     }
 
     this.#updatePoseArrayRenderable(
@@ -350,7 +351,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
   #createAxesToMatchPoses(
     renderable: PoseArrayRenderable,
     poseArray: PoseArray,
-    topic: string,
+    channelId: string,
   ): void {
     const scale = renderable.userData.settings.axisScale * (1 / AXIS_LENGTH);
 
@@ -364,7 +365,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
 
     // Create any AxisRenderables as needed
     for (let i = renderable.userData.axes.length; i < poseArray.poses.length; i++) {
-      const axis = new Axis(topic, this.renderer);
+      const axis = new Axis(channelId, this.renderer);
       renderable.userData.axes.push(axis);
       renderable.add(axis);
 
@@ -382,7 +383,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
   #createArrowsToMatchPoses(
     renderable: PoseArrayRenderable,
     poseArray: PoseArray,
-    topic: string,
+    channelId: string,
     colorStart: ColorRGBA,
     colorEnd: ColorRGBA,
   ): void {
@@ -409,7 +410,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
     // Create any RenderableArrow as needed
     for (let i = renderable.userData.arrows.length; i < poseArray.poses.length; i++) {
       const arrowMarker = createArrowMarkerFromIndex(i);
-      const arrow = new RenderableArrow(topic, arrowMarker, undefined, this.renderer);
+      const arrow = new RenderableArrow(channelId, arrowMarker, undefined, this.renderer);
       renderable.userData.arrows.push(arrow);
       renderable.add(arrow);
     }
@@ -580,14 +581,15 @@ function normalizePosesInFrameToPoseArray(poseArray: PartialMessage<PosesInFrame
 }
 
 function validateNavPath(messageEvent: PartialMessageEvent<NavPath>, renderer: IRenderer): boolean {
-  const { topic, message: navPath } = messageEvent;
+  const { message: navPath } = messageEvent;
+  const channelId = renderer.getRenderStreamId(messageEvent);
   if (navPath.poses) {
     const baseFrameId = renderer.normalizeFrameId(navPath.header?.frame_id ?? "");
     for (const pose of navPath.poses) {
       const curFrameId = renderer.normalizeFrameId(pose?.header?.frame_id ?? "");
       if (baseFrameId !== curFrameId) {
         renderer.settings.errors.add(
-          renderer.getTopicSettingsPath(topic),
+          renderer.getStreamSettingsPath(channelId),
           MISMATCHED_FRAME_ID,
           `Path poses must all have the same frame_id. "${baseFrameId}" != "${curFrameId}"`,
         );

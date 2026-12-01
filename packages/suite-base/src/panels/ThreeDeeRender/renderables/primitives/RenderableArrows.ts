@@ -259,12 +259,12 @@ export class RenderableArrows extends RenderablePrimitive {
   }
 
   public override update(
-    topic: string | undefined,
+    channelId: string | undefined,
     entity: SceneEntity | undefined,
     settings: LayerSettingsEntity,
     receiveTime: bigint,
   ): void {
-    super.update(topic, entity, settings, receiveTime);
+    super.update(channelId, entity, settings, receiveTime);
     if (entity) {
       const lifetimeNs = toNanoSec(entity.lifetime);
       this.userData.expiresAt = lifetimeNs === 0n ? undefined : receiveTime + lifetimeNs;

@@ -14,7 +14,7 @@ import type { IRenderer } from "../../IRenderer";
 import { BaseUserData, Renderable } from "../../Renderable";
 import { makeRgba, rgbToThreeColor, stringToRgba } from "../../color";
 import { Marker } from "../../ros";
-import type { LayerSettingsMarker } from "../TopicMarkers";
+import type { LayerSettingsMarker } from "../StreamMarkers";
 
 const tempColor = new THREE.Color();
 const tempColor2 = new THREE.Color();
@@ -27,18 +27,18 @@ export type MarkerUserData = BaseUserData & {
   expiresIn: bigint | undefined;
 };
 
-export function getMarkerId(topic: string, ns: string, id: number): string {
-  return `${topic}:${ns ? ns + ":" : ""}${id}`.replace(/\s/g, "_");
+export function getMarkerId(channelId: string, ns: string, id: number): string {
+  return `${channelId}:${ns ? ns + ":" : ""}${id}`.replace(/\s/g, "_");
 }
 
 export class RenderableMarker extends Renderable<MarkerUserData> {
   public constructor(
-    topic: string,
+    channelId: string,
     marker: Marker,
     receiveTime: bigint | undefined,
     renderer: IRenderer,
   ) {
-    const name = getMarkerId(topic, marker.ns, marker.id);
+    const name = getMarkerId(channelId, marker.ns, marker.id);
     const hasLifetime = marker.lifetime.sec !== 0 || marker.lifetime.nsec !== 0;
 
     super(name, renderer, {
@@ -46,9 +46,9 @@ export class RenderableMarker extends Renderable<MarkerUserData> {
       messageTime: toNanoSec(marker.header.stamp),
       frameId: renderer.normalizeFrameId(marker.header.frame_id),
       pose: marker.pose,
-      settingsPath: renderer.getTopicSettingsPath(topic),
+      settingsPath: renderer.getStreamSettingsPath(channelId),
       settings: { visible: true, frameLocked: marker.frame_locked },
-      streamId: topic,
+      streamId: channelId,
       marker,
       originalMarker: marker,
       expiresIn: hasLifetime ? toNanoSec(marker.lifetime) : undefined,
@@ -65,7 +65,7 @@ export class RenderableMarker extends Renderable<MarkerUserData> {
   }
 
   public getSettings(): LayerSettingsMarker | undefined {
-    return this.renderer.getTopicSettings()[this.userData.streamId] as
+    return this.renderer.getStreamSettings(this.userData.streamId) as
       | LayerSettingsMarker
       | undefined;
   }

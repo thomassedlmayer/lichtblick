@@ -18,7 +18,7 @@ import {
   PartialMessage,
   PartialMessageEvent,
   SceneExtension,
-  onlyLastByTopicMessage,
+  latestMessagePerStream,
 } from "../SceneExtension";
 import { SettingsTreeEntry } from "../SettingsManager";
 import { rgbaToCssString, SRGBToLinear, stringToRgba } from "../color";
@@ -30,7 +30,7 @@ import {
 } from "../normalizeMessages";
 import { ColorRGBA, OccupancyGrid, OCCUPANCY_GRID_DATATYPES } from "../ros";
 import { BaseSettings } from "../settings";
-import { topicIsConvertibleToSchema } from "../topicIsConvertibleToSchema";
+import { streamIsConvertibleToSchema } from "../streamIsConvertibleToSchema";
 
 type ColorModes = "custom" | "costmap" | "map" | "raw";
 
@@ -101,21 +101,24 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
       {
         type: "schema",
         schemaNames: OCCUPANCY_GRID_DATATYPES,
-        subscription: { handler: this.#handleOccupancyGrid, filterQueue: onlyLastByTopicMessage },
+        subscription: { handler: this.#handleOccupancyGrid, filterQueue: latestMessagePerStream },
       },
     ];
   }
 
   public override settingsNodes(): SettingsTreeEntry[] {
-    const configTopics = this.renderer.getTopicSettings();
+    const settingsByChannel = this.renderer.getStreamSettingsByChannel();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderStreams) {
-      if (!topicIsConvertibleToSchema(topic, OCCUPANCY_GRID_DATATYPES)) {
+    for (const stream of this.renderer.renderStreams) {
+      if (!streamIsConvertibleToSchema(stream, OCCUPANCY_GRID_DATATYPES)) {
         continue;
       }
 
-      const configWithDefaults = { ...DEFAULT_SETTINGS, ...configTopics[topic.channelId] };
+      const configWithDefaults = {
+        ...DEFAULT_SETTINGS,
+        ...settingsByChannel.get(stream.channelId),
+      };
 
       let fields: SettingsTreeFields = {
         colorMode: {
@@ -183,12 +186,12 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
       };
 
       entries.push(
-        this.renderer.topicSettingsEntry(topic.channelId, {
-          label: this.renderer.getTopicLabel(topic.channelId),
+        this.renderer.streamSettingsEntry(stream.channelId, {
+          label: this.renderer.getStreamLabel(stream.channelId),
           icon: "Cells",
           fields,
           visible: configWithDefaults.visible,
-          order: topic.topic.toLocaleLowerCase(),
+          order: stream.topic.toLocaleLowerCase(),
           handler,
         }),
       );
@@ -198,19 +201,19 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
-    if (action.action !== "update" || fields.length !== 1) {
+    const { channelId, fields } = this.renderer.parseStreamSettingsPath(path);
+    if (channelId == undefined || action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = topicKey;
-    const renderable = this.renderables.get(topicName);
+
+    const renderable = this.renderables.get(channelId);
     if (renderable) {
       const prevTransparent = occupancyGridHasTransparency(renderable.userData.settings);
-      const settings = this.renderer.getTopicSettings()[topicName];
+      const settings = this.renderer.getStreamSettings(channelId);
       renderable.userData.settings = { ...DEFAULT_SETTINGS, ...settings };
 
       // Check if the transparency changed and we need to create a new material
@@ -230,14 +233,14 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
   };
 
   #handleOccupancyGrid = (messageEvent: PartialMessageEvent<OccupancyGrid>): void => {
-    const topic = this.renderer.getRenderStreamId(messageEvent);
+    const channelId = this.renderer.getRenderStreamId(messageEvent);
     const occupancyGrid = normalizeOccupancyGrid(messageEvent.message);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
 
-    let renderable = this.renderables.get(topic);
+    let renderable = this.renderables.get(channelId);
     if (!renderable) {
       // Set the initial settings from default values merged with any user settings
-      const userSettings = this.renderer.getTopicSettings()[topic];
+      const userSettings = this.renderer.getStreamSettings(channelId);
       const settings = { ...DEFAULT_SETTINGS, ...userSettings };
 
       const texture = createTexture(occupancyGrid);
@@ -245,19 +248,19 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
         this.constructor.name,
         createGeometry,
       );
-      const mesh = createMesh(topic, geometry, texture, settings);
+      const mesh = createMesh(channelId, geometry, texture, settings);
       const material = mesh.material as THREE.MeshBasicMaterial;
       const pickingMaterial = mesh.userData.pickingMaterial as THREE.ShaderMaterial;
 
       // Create the renderable
-      renderable = new OccupancyGridRenderable(topic, this.renderer, {
+      renderable = new OccupancyGridRenderable(channelId, this.renderer, {
         receiveTime,
         messageTime: toNanoSec(occupancyGrid.header.stamp),
         frameId: this.renderer.normalizeFrameId(occupancyGrid.header.frame_id),
         pose: occupancyGrid.info.origin,
-        settingsPath: this.renderer.getTopicSettingsPath(topic),
+        settingsPath: this.renderer.getStreamSettingsPath(channelId),
         settings,
-        streamId: topic,
+        streamId: channelId,
         occupancyGrid,
         mesh,
         texture,
@@ -267,7 +270,7 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
       renderable.add(mesh);
 
       this.add(renderable);
-      this.renderables.set(topic, renderable);
+      this.renderables.set(channelId, renderable);
     }
 
     this.#updateOccupancyGridRenderable(renderable, occupancyGrid, receiveTime);
@@ -348,14 +351,14 @@ function createTexture(occupancyGrid: OccupancyGrid): THREE.DataTexture {
 }
 
 function createMesh(
-  topic: string,
+  channelId: string,
   geometry: THREE.PlaneGeometry,
   texture: THREE.DataTexture,
   settings: LayerSettingsOccupancyGrid,
 ): THREE.Mesh {
   // Create the texture, material, and mesh
   const pickingMaterial = createPickingMaterial(texture);
-  const material = createMaterial(texture, topic, settings);
+  const material = createMaterial(texture, channelId, settings);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -427,12 +430,12 @@ function updateTexture(
 
 function createMaterial(
   texture: THREE.DataTexture,
-  topic: string,
+  channelId: string,
   settings: LayerSettingsOccupancyGrid,
 ): THREE.MeshBasicMaterial {
   const transparent = occupancyGridHasTransparency(settings);
   return new THREE.MeshBasicMaterial({
-    name: `${topic}:Material`,
+    name: `${channelId}:Material`,
     // Enable alpha clipping. Fully transparent (alpha=0) pixels are skipped
     // even when transparency is disabled
     alphaTest: 1e-4,

@@ -60,12 +60,12 @@ import {
 } from "@lichtblick/suite-base/providers/PanelStateContextProvider";
 import { PanelConfig, SaveConfig } from "@lichtblick/suite-base/types/panels";
 import { assertNever } from "@lichtblick/suite-base/util/assertNever";
-import { maybeCast } from "@lichtblick/suite-base/util/maybeCast";
 import {
   getConverterId,
   resolveOutputConfig,
   withSettingsPath,
-} from "@lichtblick/suite-base/util/topicOutput";
+} from "@lichtblick/suite-base/util/channelSettings";
+import { maybeCast } from "@lichtblick/suite-base/util/maybeCast";
 
 import { PanelConfigVersionError } from "./PanelConfigVersionError";
 import { RenderStateConfig, initRenderStateBuilder } from "./renderState";
@@ -390,7 +390,7 @@ function PanelExtensionAdapter(
       saveConfig(
         produce<{
           topics: Record<string, unknown>;
-          topicOutputs?: Record<string, Record<string, unknown>>;
+          channelSettings?: Record<string, Record<string, unknown>>;
         }>((draft) => {
           const [category, topicName] = path;
 
@@ -413,10 +413,10 @@ function PanelExtensionAdapter(
                 return;
               }
               const effective = resolveOutputConfig(draft, descriptor, settings.defaultConfig);
-              draft.topicOutputs ??= {};
-              draft.topicOutputs[topicName] ??= {};
+              draft.channelSettings ??= {};
+              draft.channelSettings[topicName] ??= {};
               const outputKey = descriptor.channelId;
-              draft.topicOutputs[topicName][outputKey] = effective;
+              draft.channelSettings[topicName][outputKey] = effective;
               if (action.action === "update") {
                 if (action.payload.value == undefined) {
                   _.unset(effective, path.slice(3));

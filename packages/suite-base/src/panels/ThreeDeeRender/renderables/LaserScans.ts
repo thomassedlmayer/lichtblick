@@ -30,7 +30,7 @@ import { SettingsTreeEntry, SettingsTreeNodeWithActionHandler } from "../Setting
 import { LASERSCAN_DATATYPES as FOXGLOVE_LASERSCAN_DATATYPES } from "../foxglove";
 import { normalizeFloat32Array, normalizeTime, normalizePose } from "../normalizeMessages";
 import { LASERSCAN_DATATYPES as ROS_LASERSCAN_DATATYPES, LaserScan as RosLaserScan } from "../ros";
-import { topicIsConvertibleToSchema } from "../topicIsConvertibleToSchema";
+import { streamIsConvertibleToSchema } from "../streamIsConvertibleToSchema";
 import { Pose } from "../transforms";
 
 type LayerSettingsLaserScan = LayerSettingsPointExtension;
@@ -68,9 +68,9 @@ const VEC3_ZERO = new THREE.Vector3();
 
 const tempColor = { r: 0, g: 0, b: 0, a: 0 };
 
-function createLaserScanGeometry(topic: string, usage: THREE.Usage): DynamicBufferGeometry {
+function createLaserScanGeometry(channelId: string, usage: THREE.Usage): DynamicBufferGeometry {
   const geometry = new DynamicBufferGeometry(usage);
-  geometry.name = `${topic}:LaserScan:geometry`;
+  geometry.name = `${channelId}:LaserScan:geometry`;
   // Three.JS doesn't render anything if there is no attribute named position, so we use the name position for the "range" parameter.
   geometry.createAttribute("position", Float32Array, 1);
   geometry.createAttribute("color", Uint8Array, 4, true);
@@ -140,17 +140,17 @@ class LaserScanHistoryRenderable extends Renderable<LaserScanHistoryUserData> {
   public override pickable = false; // Picking happens on child renderables
   #pointsHistory: RenderObjectHistory<LaserScanRenderable>;
 
-  public constructor(topic: string, renderer: IRenderer, userData: LaserScanHistoryUserData) {
-    super(topic, renderer, userData);
+  public constructor(channelId: string, renderer: IRenderer, userData: LaserScanHistoryUserData) {
+    super(channelId, renderer, userData);
 
     const isDecay = userData.settings.decayTime > 0;
 
     const geometry = createLaserScanGeometry(
-      topic,
+      channelId,
       isDecay ? THREE.DynamicDrawUsage : THREE.StaticDrawUsage,
     );
     const points = new LaserScanRenderable(
-      topic,
+      channelId,
       {
         receiveTime: -1n, // unused
         messageTime: -1n, // unused
@@ -158,7 +158,7 @@ class LaserScanHistoryRenderable extends Renderable<LaserScanHistoryUserData> {
         pose: userData.latestLaserScan.pose,
         settingsPath: [], //unused
         settings: { visible: true }, //unused
-        streamId: topic,
+        streamId: channelId,
         laserScan: userData.latestLaserScan,
         originalMessage: userData.latestOriginalMessage,
       },
@@ -211,14 +211,14 @@ class LaserScanHistoryRenderable extends Renderable<LaserScanHistoryUserData> {
       return;
     }
 
-    const topic = this.userData.streamId;
+    const channelId = this.userData.streamId;
     const pointsHistory = this.#pointsHistory;
     const isDecay = settings.decayTime > 0;
     if (isDecay) {
       // Push a new (empty) entry to the history of points
-      const geometry = createLaserScanGeometry(topic, THREE.StaticDrawUsage);
+      const geometry = createLaserScanGeometry(channelId, THREE.StaticDrawUsage);
       const points = new LaserScanRenderable(
-        topic,
+        channelId,
         {
           receiveTime: -1n, // unused
           messageTime: -1n, // unused
@@ -226,7 +226,7 @@ class LaserScanHistoryRenderable extends Renderable<LaserScanHistoryUserData> {
           pose: laserScan.pose,
           settingsPath: [], //unused
           settings: { visible: true }, //unused
-          streamId: topic,
+          streamId: channelId,
           laserScan,
           originalMessage,
         },
@@ -351,9 +351,9 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
     }
     const msgsByTopic = _.groupBy(msgs, (msg) => this.renderer.getRenderStreamId(msg));
     const finalQueue: MessageEvent<T>[] = [];
-    for (const topic in msgsByTopic) {
-      const topicMsgs = msgsByTopic[topic]!;
-      const userSettings = (this.renderer.getTopicSettings()[topic] ??
+    for (const channelId in msgsByTopic) {
+      const topicMsgs = msgsByTopic[channelId]!;
+      const userSettings = (this.renderer.getStreamSettings(channelId) ??
         {}) as Partial<LayerSettingsLaserScan>;
       // if the topic has a decaytime add all messages to queue for topic
       if ((userSettings.decayTime ?? DEFAULT_SETTINGS.decayTime) > 0) {
@@ -368,24 +368,25 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
     return finalQueue;
   }
   public override settingsNodes(): SettingsTreeEntry[] {
-    const configTopics = this.renderer.getTopicSettings();
+    const settingsByChannel = this.renderer.getStreamSettingsByChannel();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderStreams) {
-      const isLaserScan = topicIsConvertibleToSchema(topic, ALL_LASERSCAN_DATATYPES);
+    for (const stream of this.renderer.renderStreams) {
+      const isLaserScan = streamIsConvertibleToSchema(stream, ALL_LASERSCAN_DATATYPES);
       if (!isLaserScan) {
         continue;
       }
-      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsLaserScan>;
+      const config = (settingsByChannel.get(stream.channelId) ??
+        {}) as Partial<LayerSettingsLaserScan>;
       const messageFields = LASERSCAN_FIELDS;
       const node: SettingsTreeNodeWithActionHandler = pointSettingsNode(
-        topic,
+        stream,
         messageFields,
         config,
       );
       node.handler = handler;
       node.icon = "Radar";
-      entries.push(this.renderer.topicSettingsEntry(topic.channelId, node));
+      entries.push(this.renderer.streamSettingsEntry(stream.channelId, node));
     }
     return entries;
   }
@@ -413,18 +414,18 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
-    if (action.action !== "update" || fields.length !== 1) {
+    const { channelId, fields } = this.renderer.parseStreamSettingsPath(path);
+    if (channelId == undefined || action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = topicKey;
-    const renderable = this.renderables.get(topicName);
+
+    const renderable = this.renderables.get(channelId);
     if (renderable) {
-      const prevSettings = this.renderer.getTopicSettings()[topicName];
+      const prevSettings = this.renderer.getStreamSettings(channelId);
       const settings = { ...DEFAULT_SETTINGS, ...prevSettings };
 
       renderable.updateLaserScan(
@@ -439,17 +440,17 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
   #handleLaserScan = (
     messageEvent: PartialMessageEvent<RosLaserScan | FoxgloveLaserScan>,
   ): void => {
-    const topic = this.renderer.getRenderStreamId(messageEvent);
+    const channelId = this.renderer.getRenderStreamId(messageEvent);
     const laserScan =
       "header" in messageEvent.message
         ? normalizeRosLaserScan(messageEvent.message)
         : normalizeFoxgloveLaserScan(messageEvent.message as PartialMessage<FoxgloveLaserScan>);
     const receiveTime = toNanoSec(messageEvent.receiveTime);
 
-    let renderable = this.renderables.get(topic);
+    let renderable = this.renderables.get(channelId);
     if (!renderable) {
       // Set the initial settings from default values merged with any user settings
-      const userSettings = (this.renderer.getTopicSettings()[topic] ??
+      const userSettings = (this.renderer.getStreamSettings(channelId) ??
         {}) as Partial<LayerSettingsLaserScan>;
       const settings = { ...DEFAULT_SETTINGS, ...userSettings };
       if (settings.colorField == undefined) {
@@ -463,25 +464,25 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
           updatedUserSettings.colorField = settings.colorField;
           updatedUserSettings.colorMode = settings.colorMode;
           updatedUserSettings.colorMap = settings.colorMap;
-          this.renderer.setTopicSettings(draft, topic, updatedUserSettings);
+          this.renderer.setStreamSettings(draft, channelId, updatedUserSettings);
         });
       }
 
       const messageTime = toNanoSec(laserScan.timestamp);
-      renderable = new LaserScanHistoryRenderable(topic, this.renderer, {
+      renderable = new LaserScanHistoryRenderable(channelId, this.renderer, {
         receiveTime,
         messageTime,
         frameId: this.renderer.normalizeFrameId(laserScan.frame_id),
         pose: laserScan.pose,
-        settingsPath: this.renderer.getTopicSettingsPath(topic),
+        settingsPath: this.renderer.getStreamSettingsPath(channelId),
         settings,
-        streamId: topic,
+        streamId: channelId,
         latestLaserScan: laserScan,
         latestOriginalMessage: messageEvent.message as RosObject,
       });
 
       this.add(renderable);
-      this.renderables.set(topic, renderable);
+      this.renderables.set(channelId, renderable);
     }
 
     renderable.updateLaserScan(

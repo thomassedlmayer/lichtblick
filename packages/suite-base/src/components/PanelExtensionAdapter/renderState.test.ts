@@ -829,13 +829,13 @@ describe("renderState", () => {
           converter,
         },
       ],
-      config: { topics: {}, topicOutputs: { test: { [key]: { size: 1 } } } },
+      config: { topics: {}, channelSettings: { test: { [key]: { size: 1 } } } },
     };
     buildRenderState(input);
     converter.mockClear();
     const changed = {
       ...input,
-      config: { topics: {}, topicOutputs: { test: { [key]: { size: 7 } } } },
+      config: { topics: {}, channelSettings: { test: { [key]: { size: 7 } } } },
     };
     const state = buildRenderState(changed);
     expect(state?.currentFrame?.[0]?.message).toEqual({ size: 7 });
@@ -846,7 +846,7 @@ describe("renderState", () => {
     converter.mockClear();
     buildRenderState({
       ...changed,
-      config: { topics: {}, topicOutputs: { test: { [key]: { size: 7 } } } },
+      config: { topics: {}, channelSettings: { test: { [key]: { size: 7 } } } },
     });
     expect(converter).not.toHaveBeenCalled();
     expect(input.currentFrame?.[0]?.topicConfig).toBeUndefined();

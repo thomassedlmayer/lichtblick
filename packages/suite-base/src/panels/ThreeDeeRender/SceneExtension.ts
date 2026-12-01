@@ -158,7 +158,7 @@ export class SceneExtension<
    */
   public saveSetting(path: Path, value: unknown): void {
     if (path[0] === "topics") {
-      this.renderer.saveTopicSetting(path, value);
+      this.renderer.saveStreamSettingFromPath(path, value);
       this.updateSettingsTree();
       return;
     }
@@ -265,11 +265,11 @@ export class SceneExtension<
 }
 
 /**
- * Takes a list of MessageEvents, groups them by topic, then takes the last message for each topic and adds it to the return array.
+ * Retains the latest message for each native or converted stream.
  * Used for filtering the subscription message queue between frames (`filterQueue` on `RendererSubscriptions`), such that we don't
  * unnecessarily process messages that will be overwritten.
  */
-export function onlyLastByTopicMessage<T>(msgs: MessageEvent<T>[]): MessageEvent<T>[] {
+export function latestMessagePerStream<T>(msgs: MessageEvent<T>[]): MessageEvent<T>[] {
   if (msgs.length === 0) {
     return [];
   }
@@ -277,9 +277,11 @@ export function onlyLastByTopicMessage<T>(msgs: MessageEvent<T>[]): MessageEvent
    * Keep the latest message for each output. Original and converted messages on
    * the same topic must not displace one another, even when their schemas match.
    */
-  const msgsByTopic = _.groupBy(msgs, messageOutputChannelId);
+  const messagesByChannel = _.groupBy(msgs, messageOutputChannelId);
 
-  const list = Object.values(msgsByTopic).map((topicMsgs) => topicMsgs[topicMsgs.length - 1]!);
+  const list = Object.values(messagesByChannel).map(
+    (streamMessages) => streamMessages[streamMessages.length - 1]!,
+  );
 
   return list;
 }

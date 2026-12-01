@@ -12,13 +12,13 @@ import { Immutable, MessageEvent, MessageConverterContext, Subscription } from "
 import { GlobalVariables } from "@lichtblick/suite-base/hooks/useGlobalVariables";
 import { Topic as PlayerTopic } from "@lichtblick/suite-base/players/types";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
-import { convertedChannelId, messageChannelId } from "@lichtblick/suite-base/util/channels";
-import { formatTimeRaw } from "@lichtblick/suite-base/util/time";
 import {
   getConverterId,
   resolveOutputConfig,
-  TopicOutputConfig,
-} from "@lichtblick/suite-base/util/topicOutput";
+  ChannelSettingsConfig,
+} from "@lichtblick/suite-base/util/channelSettings";
+import { convertedChannelId, messageChannelId } from "@lichtblick/suite-base/util/channels";
+import { formatTimeRaw } from "@lichtblick/suite-base/util/time";
 
 import { ResolvedSubscription, resolveSubscriptions } from "./subscriptionResolution";
 import type { MessageConverterAlertHandler } from "./types";
@@ -30,7 +30,7 @@ type TopicSchemaConverterMap = Map<ConverterKey, InstalledMessageConverter[]>;
 
 type ConvertMessageContext = {
   emitAlert?: MessageConverterAlertHandler;
-  config?: TopicOutputConfig;
+  config?: ChannelSettingsConfig;
   panelType?: string;
   outputConfigCache?: Map<string, Record<string, unknown>>;
 };

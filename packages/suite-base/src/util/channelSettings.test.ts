@@ -9,7 +9,7 @@ import {
 } from "@lichtblick/suite-base/util/channels";
 import { renderStreams } from "@lichtblick/suite-base/util/renderStreams";
 
-import { getConverterId, resolveOutputConfig } from "./topicOutput";
+import { getConverterId, resolveOutputConfig } from "./channelSettings";
 
 const output: TopicOutputDescriptor = {
   channelId: "converted-A",
@@ -28,7 +28,7 @@ describe("topic output identity and saved settings", () => {
     const before = renderStreams([{ ...input, channelId: "mcap:7" }])[1]!;
     const after = renderStreams([{ ...input, channelId: "mcap:20" }])[1]!;
     const config = {
-      topicOutputs: { "/objects": { [before.channelId]: { visible: true, size: 7 } } },
+      channelSettings: { "/objects": { [before.channelId]: { visible: true, size: 7 } } },
     };
     const snapshot = JSON.stringify(config);
     expect(after.channelId).not.toBe(before.channelId);
@@ -105,7 +105,7 @@ describe("topic output identity and saved settings", () => {
   it("ignores intermediate overrides and inherits only main's real-topic settings", () => {
     const config = {
       topics: { [output.topic]: { size: 3 } },
-      topicOutputs: {
+      channelSettings: {
         [output.topic]: {
           '["/objects","Objects","converted","A"]': { size: 7 },
           '["/objects","Objects","converted","A","2"]': { size: 9 },
@@ -153,12 +153,12 @@ describe("topic output identity and saved settings", () => {
   it("inherits legacy settings on read, clones nested values, and isolates a saved output snapshot", () => {
     const config = {
       topics: { "/objects": { visible: true, nested: { color: "red" } } },
-      topicOutputs: {} as Record<string, Record<string, unknown>>,
+      channelSettings: {} as Record<string, Record<string, unknown>>,
     };
     const settings = resolveOutputConfig(config, output, { nested: { size: 3 } });
     expect(settings).toEqual({ visible: true, nested: { color: "red", size: 3 } });
-    expect(config.topicOutputs).toEqual({});
-    config.topicOutputs[output.topic] = { [output.channelId!]: settings };
+    expect(config.channelSettings).toEqual({});
+    config.channelSettings[output.topic] = { [output.channelId!]: settings };
     config.topics["/objects"].nested.color = "blue";
     config.topics["/objects"].visible = false;
     expect(resolveOutputConfig(config, output)).toEqual({

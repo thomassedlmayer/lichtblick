@@ -18,7 +18,7 @@ import { Axis, AXIS_LENGTH } from "./Axis";
 import type { AnyRendererSubscription, IRenderer } from "../IRenderer";
 import { BaseUserData, Renderable } from "../Renderable";
 import {
-  onlyLastByTopicMessage,
+  latestMessagePerStream,
   PartialMessage,
   PartialMessageEvent,
   SceneExtension,
@@ -45,7 +45,7 @@ import {
   ColorRGBA,
 } from "../ros";
 import { BaseSettings, PRECISION_DISTANCE } from "../settings";
-import { topicIsConvertibleToSchema } from "../topicIsConvertibleToSchema";
+import { streamIsConvertibleToSchema } from "../streamIsConvertibleToSchema";
 import { makePose } from "../transforms";
 import { RenderableArrow } from "./markers/RenderableArrow";
 import { RenderableSphere } from "./markers/RenderableSphere";
@@ -115,38 +115,38 @@ export class Poses extends SceneExtension<PoseRenderable> {
       {
         type: "schema",
         schemaNames: POSE_STAMPED_DATATYPES,
-        subscription: { handler: this.#handlePoseStamped, filterQueue: onlyLastByTopicMessage },
+        subscription: { handler: this.#handlePoseStamped, filterQueue: latestMessagePerStream },
       },
       {
         type: "schema",
         schemaNames: POSE_IN_FRAME_DATATYPES,
-        subscription: { handler: this.#handlePoseInFrame, filterQueue: onlyLastByTopicMessage },
+        subscription: { handler: this.#handlePoseInFrame, filterQueue: latestMessagePerStream },
       },
       {
         type: "schema",
         schemaNames: POSE_WITH_COVARIANCE_STAMPED_DATATYPES,
         subscription: {
           handler: this.#handlePoseWithCovariance,
-          filterQueue: onlyLastByTopicMessage,
+          filterQueue: latestMessagePerStream,
         },
       },
     ];
   }
 
   public override settingsNodes(): SettingsTreeEntry[] {
-    const configTopics = this.renderer.getTopicSettings();
+    const settingsByChannel = this.renderer.getStreamSettingsByChannel();
     const handler = this.handleSettingsAction;
     const entries: SettingsTreeEntry[] = [];
-    for (const topic of this.renderer.renderStreams) {
-      const isPoseStamped = topicIsConvertibleToSchema(topic, POSE_STAMPED_DATATYPES);
-      const isPoseInFrame = topicIsConvertibleToSchema(topic, POSE_IN_FRAME_DATATYPES);
+    for (const stream of this.renderer.renderStreams) {
+      const isPoseStamped = streamIsConvertibleToSchema(stream, POSE_STAMPED_DATATYPES);
+      const isPoseInFrame = streamIsConvertibleToSchema(stream, POSE_IN_FRAME_DATATYPES);
       const isPoseWithCovarianceStamped = isPoseStamped
         ? false
-        : topicIsConvertibleToSchema(topic, POSE_WITH_COVARIANCE_STAMPED_DATATYPES);
+        : streamIsConvertibleToSchema(stream, POSE_WITH_COVARIANCE_STAMPED_DATATYPES);
       if (!(isPoseStamped || isPoseWithCovarianceStamped || isPoseInFrame)) {
         continue;
       }
-      const config = (configTopics[topic.channelId] ?? {}) as Partial<LayerSettingsPose>;
+      const config = (settingsByChannel.get(stream.channelId) ?? {}) as Partial<LayerSettingsPose>;
       const type = config.type ?? DEFAULT_TYPE;
 
       const fields: SettingsTreeFields = {
@@ -204,12 +204,12 @@ export class Poses extends SceneExtension<PoseRenderable> {
       }
 
       entries.push(
-        this.renderer.topicSettingsEntry(topic.channelId, {
-          label: this.renderer.getTopicLabel(topic.channelId),
+        this.renderer.streamSettingsEntry(stream.channelId, {
+          label: this.renderer.getStreamLabel(stream.channelId),
           icon: "Flag",
           fields,
           visible: config.visible ?? DEFAULT_SETTINGS.visible,
-          order: topic.topic.toLocaleLowerCase(),
+          order: stream.topic.toLocaleLowerCase(),
           handler,
         }),
       );
@@ -219,18 +219,18 @@ export class Poses extends SceneExtension<PoseRenderable> {
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
-    if (action.action !== "update" || fields.length !== 1) {
+    const { channelId, fields } = this.renderer.parseStreamSettingsPath(path);
+    if (channelId == undefined || action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = topicKey;
-    const renderable = this.renderables.get(topicName);
+
+    const renderable = this.renderables.get(channelId);
     if (renderable) {
-      const settings = this.renderer.getTopicSettings()[topicName];
+      const settings = this.renderer.getStreamSettings(channelId);
       this.#updatePoseRenderable(
         renderable,
         renderable.userData.poseMessage,
@@ -277,25 +277,25 @@ export class Poses extends SceneExtension<PoseRenderable> {
   };
 
   #addPose(
-    topic: string,
+    channelId: string,
     poseMessage: PoseStamped | PoseWithCovarianceStamped,
     originalMessage: Record<string, RosValue>,
     receiveTime: bigint,
   ): void {
-    let renderable = this.renderables.get(topic);
+    let renderable = this.renderables.get(channelId);
     if (!renderable) {
       // Set the initial settings from default values merged with any user settings
-      const userSettings = this.renderer.getTopicSettings()[topic];
+      const userSettings = this.renderer.getStreamSettings(channelId);
       const settings = { ...DEFAULT_SETTINGS, ...userSettings };
 
-      renderable = new PoseRenderable(topic, this.renderer, {
+      renderable = new PoseRenderable(channelId, this.renderer, {
         receiveTime,
         messageTime: toNanoSec(poseMessage.header.stamp),
         frameId: this.renderer.normalizeFrameId(poseMessage.header.frame_id),
         pose: makePose(),
-        settingsPath: this.renderer.getTopicSettingsPath(topic),
+        settingsPath: this.renderer.getStreamSettingsPath(channelId),
         settings,
-        streamId: topic,
+        streamId: channelId,
         poseMessage,
         originalMessage,
         axis: undefined,
@@ -304,7 +304,7 @@ export class Poses extends SceneExtension<PoseRenderable> {
       });
 
       this.add(renderable);
-      this.renderables.set(topic, renderable);
+      this.renderables.set(channelId, renderable);
     }
 
     this.#updatePoseRenderable(

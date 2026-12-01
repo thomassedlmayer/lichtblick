@@ -34,7 +34,7 @@ import {
 import { useChannels } from "@lichtblick/suite-base/hooks/useChannels";
 import { PlayerPresence } from "@lichtblick/suite-base/players/types";
 import { MessagePathSelectionProvider } from "@lichtblick/suite-base/services/messagePathDragging/MessagePathSelectionProvider";
-import { getConverterId } from "@lichtblick/suite-base/util/topicOutput";
+import { getConverterId } from "@lichtblick/suite-base/util/channelSettings";
 
 import { MessagePathRow } from "./MessagePathRow";
 import { useStyles } from "./TopicList.style";

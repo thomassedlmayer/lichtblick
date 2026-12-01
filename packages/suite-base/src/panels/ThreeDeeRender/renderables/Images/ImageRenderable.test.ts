@@ -24,7 +24,7 @@ const mockRemove = jest.fn();
 // Mocked dependencies
 const mockRenderer: IRenderer = {
   queueAnimationFrame: jest.fn(),
-  getStreamTopic: (id: string) => id,
+  getStreamTopicName: (id: string) => id,
   normalizeFrameId: jest.fn((id) => id),
   settings: {
     errors: {

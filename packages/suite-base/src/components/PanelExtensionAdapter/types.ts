@@ -116,7 +116,7 @@ export type CreateMessageRangeIteratorParams = {
   topic: string;
   convertTo?: string;
   converterId?: string;
-  config?: import("@lichtblick/suite-base/util/topicOutput").TopicOutputConfig;
+  config?: import("@lichtblick/suite-base/util/channelSettings").ChannelSettingsConfig;
   panelType?: string;
   rawBatchIterator: AsyncIterableIterator<Readonly<IteratorResult>>;
   sortedTopics: readonly Topic[];

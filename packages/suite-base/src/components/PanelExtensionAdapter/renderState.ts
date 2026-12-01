@@ -31,8 +31,8 @@ import {
 } from "@lichtblick/suite-base/players/types";
 import { HoverValue } from "@lichtblick/suite-base/types/hoverValue";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
+import { getConverterId } from "@lichtblick/suite-base/util/channelSettings";
 import { channelCatalog, messageChannelId } from "@lichtblick/suite-base/util/channels";
-import { getConverterId } from "@lichtblick/suite-base/util/topicOutput";
 
 import {
   collateTopicSchemaConversions,
@@ -49,7 +49,7 @@ const EmptyParameters = new Map<string, ParameterValue>();
 
 export type RenderStateConfig = {
   topics: Record<string, unknown>;
-  topicOutputs?: Record<string, Record<string, unknown>>;
+  channelSettings?: Record<string, Record<string, unknown>>;
 };
 
 export type BuilderRenderStateInput = Immutable<{
@@ -140,7 +140,7 @@ function initRenderStateBuilder(): BuildRenderStateFn {
     const configTopics = config?.topics ?? {};
     const configChanged =
       !_.isEqual(config?.topics, prevConfig?.topics) ||
-      !_.isEqual(config?.topicOutputs, prevConfig?.topicOutputs);
+      !_.isEqual(config?.channelSettings, prevConfig?.channelSettings);
 
     // Should render indicates whether any fields of render state are updated
     const shouldRender = { value: false };

@@ -95,7 +95,7 @@ it("passes settings for the selected source channel to its converter", () => {
     })),
     config: {
       topics: {},
-      topicOutputs: {
+      channelSettings: {
         "/shared": {
           [keys[0]!]: { size: 2 },
           [keys[1]!]: { size: 5 },

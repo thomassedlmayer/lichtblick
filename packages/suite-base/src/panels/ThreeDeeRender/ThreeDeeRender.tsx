@@ -44,12 +44,12 @@ import {
   TRANSFORM_STAMPED_DATATYPES,
 } from "@lichtblick/suite-base/panels/ThreeDeeRender/ros";
 import ThemeProvider from "@lichtblick/suite-base/theme/ThemeProvider";
-import { renderStreams } from "@lichtblick/suite-base/util/renderStreams";
 import {
   getConverterId,
   resolveOutputConfig,
   withSettingsPath,
-} from "@lichtblick/suite-base/util/topicOutput";
+} from "@lichtblick/suite-base/util/channelSettings";
+import { renderStreams } from "@lichtblick/suite-base/util/renderStreams";
 
 import type { IRenderer, ImageModeConfig, RendererConfig, RendererSubscription } from "./IRenderer";
 import type { Path } from "./LayerErrors";
@@ -134,7 +134,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
       scene: partialConfig?.scene ?? {},
       transforms,
       topics: partialConfig?.topics ?? {},
-      topicOutputs: partialConfig?.topicOutputs as RendererConfig["topicOutputs"],
+      channelSettings: partialConfig?.channelSettings as RendererConfig["channelSettings"],
       layers: partialConfig?.layers ?? {},
       publish,
       // deep partial on config, makes gradient tuple type [string | undefined, string | undefined]
@@ -288,22 +288,22 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
         // Keep converter mutations in the renderer's existing configChange/save lifecycle.
         if (action.action !== "reorder-node") {
           const path = action.payload.path;
-          const output = renderer.renderStreams.find(
+          const stream = renderer.renderStreams.find(
             (entry) => entry.topic === path[1] && entry.channelId === path[2],
           );
-          if (path[0] === "topics" && output?.output.kind === "converted") {
-            const converterId = output.output.converterId;
+          if (path[0] === "topics" && stream?.output.kind === "converted") {
+            const converterId = stream.output.converterId;
             const settings = messageConverters?.find(
               (entry) => getConverterId(entry) === converterId,
             )?.panelSettings?.[interfaceMode === "image" ? "Image" : "3D"];
             if (settings != undefined) {
               renderer.updateConfig((draft) => {
-                const effective = resolveOutputConfig(draft, output, settings.defaultConfig);
+                const effective = resolveOutputConfig(draft, stream, settings.defaultConfig);
                 settings.handler(
-                  withSettingsPath(action, ["topics", output.topic, ...path.slice(3)]),
+                  withSettingsPath(action, ["topics", stream.topic, ...path.slice(3)]),
                   effective,
                 );
-                renderer.setTopicSettings(draft, output.channelId, effective);
+                renderer.setStreamSettings(draft, stream.channelId, effective);
               });
               for (const extension of renderer.sceneExtensions.values()) {
                 extension.updateSettingsTree();
@@ -615,7 +615,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     transformTopicsToPreload,
     reloadPreloadTrigger,
     config.topics,
-    config.topicOutputs,
+    config.channelSettings,
   ]);
 
   // Establish a connection to the message pipeline with context.watch and context.onRender
@@ -678,32 +678,32 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
 
     const outputs = renderStreams(topics, channels);
     const addSubscription = (
-      output: (typeof outputs)[number],
+      stream: (typeof outputs)[number],
       subscription: RendererSubscription,
     ) => {
-      const outputConfig = resolveOutputConfig(config, output, output.defaultConfig);
+      const outputConfig = resolveOutputConfig(config, stream, stream.defaultConfig);
       const annotationConfig =
-        config.imageMode.annotations?.[output.channelId] ??
-        config.imageMode.annotations?.[output.topic];
+        config.imageMode.annotations?.[stream.channelId] ??
+        config.imageMode.annotations?.[stream.topic];
       const visibility =
-        config.topicOutputs?.[output.topic]?.[output.channelId]?.visible ??
+        config.channelSettings?.[stream.topic]?.[stream.channelId]?.visible ??
         annotationConfig?.visible ??
         outputConfig.visible;
       const shouldSubscribe =
-        subscription.shouldSubscribe?.(output.channelId) ?? visibility === true;
+        subscription.shouldSubscribe?.(stream.channelId) ?? visibility === true;
       if (!shouldSubscribe) {
         return;
       }
       newSubscriptions.push({
-        topic: output.topic,
-        channelId: output.channelId,
-        convertTo: output.output.kind === "converted" ? output.schemaName : undefined,
-        converterId: output.output.kind === "converted" ? output.output.converterId : undefined,
+        topic: stream.topic,
+        channelId: stream.channelId,
+        convertTo: stream.output.kind === "converted" ? stream.schemaName : undefined,
+        converterId: stream.output.kind === "converted" ? stream.output.converterId : undefined,
         preload: subscription.preload,
         // Mixed source schemas cannot safely share latest-per-topic sampling.
         sampling:
           subscription.preload === true ||
-          topics.filter((topic) => topic.name === output.topic).length > 1
+          topics.filter((topic) => topic.name === stream.topic).length > 1
             ? undefined
             : { mode: "latest-per-render-tick" },
       });
@@ -726,7 +726,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     topics,
     channels,
     config.topics,
-    config.topicOutputs,
+    config.channelSettings,
     config,
     // Need to update subscriptions when imagemode topics change
     // shouldSubscribe values will be re-evaluated

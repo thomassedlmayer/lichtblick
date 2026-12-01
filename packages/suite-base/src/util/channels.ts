@@ -10,7 +10,7 @@ import {
 } from "@lichtblick/suite";
 import { Topic } from "@lichtblick/suite-base/players/types";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
-import { getConverterId } from "@lichtblick/suite-base/util/topicOutput";
+import { getConverterId } from "@lichtblick/suite-base/util/channelSettings";
 
 /** Legacy sources expose one logical channel per topic and schema. */
 export function nativeChannelId(topic: string, schemaName: string | undefined): string {
