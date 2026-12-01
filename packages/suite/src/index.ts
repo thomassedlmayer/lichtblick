@@ -150,17 +150,17 @@ export type Metadata = {
   readonly metadata: Record<string, string>;
 };
 
-/** Identifies an original stream or a registered converter applied to its source schema. */
-export type TopicOutput =
+/** Describes the source of a message and the converter used to produce it, if any. */
+export type MessageOrigin =
   | { kind: "original"; sourceSchemaName: string; sourceChannelId?: string }
   | { kind: "converted"; sourceSchemaName: string; converterId: string; sourceChannelId?: string };
 
-export type TopicOutputDescriptor = {
+export type MessageStreamDescriptor = {
   /** Advertised channel identity, when settings address outputs directly. */
   channelId?: string;
   topic: string;
   schemaName: string;
-  output: TopicOutput;
+  origin: MessageOrigin;
 };
 
 /** A message event frames message data with the topic and receive time. */
@@ -205,8 +205,8 @@ export type MessageEvent<T = unknown> = {
   originalMessageEvent?: MessageEvent;
 
   topicConfig?: unknown;
-  /** Output identity. Omitted metadata denotes original data. Topic remains the source topic. */
-  output?: TopicOutput;
+  /** Message origin. Omitted metadata denotes original data. Topic remains the source topic. */
+  origin?: MessageOrigin;
 };
 
 export interface LayoutActions {
@@ -1157,8 +1157,8 @@ export type SettingsTreeNodes = Record<string, undefined | SettingsTreeNode>;
  * in the tree.
  */
 export type SettingsTree = {
-  /** Opt in to independent output settings under topics/topic/outputKey. */
-  topicOutputs?: readonly TopicOutputDescriptor[];
+  /** Opt in to independent stream settings at ["topics", topic, channelId] when a channel ID is provided. */
+  messageStreams?: readonly MessageStreamDescriptor[];
   /**
    * Handler to process all actions on the settings tree initiated by the UI.
    */

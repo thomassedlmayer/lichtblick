@@ -25,13 +25,13 @@ export const buildSettingsTree = ({
     return undefined;
   }
 
-  if (settingsTree.topicOutputs != undefined) {
+  if (settingsTree.messageStreams != undefined) {
     const nodes = _.cloneDeep(settingsTree.nodes);
-    for (const descriptor of settingsTree.topicOutputs) {
-      if (descriptor.output.kind !== "converted") {
+    for (const descriptor of settingsTree.messageStreams) {
+      if (descriptor.origin.kind !== "converted") {
         continue;
       }
-      const converterId = descriptor.output.converterId;
+      const converterId = descriptor.origin.converterId;
       const settings = messageConverters?.find(
         (converter) => getConverterId(converter) === converterId,
       )?.panelSettings?.[panelType];

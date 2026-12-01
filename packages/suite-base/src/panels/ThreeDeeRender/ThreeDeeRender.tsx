@@ -291,8 +291,8 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
           const stream = renderer.renderStreams.find(
             (entry) => entry.topic === path[1] && entry.channelId === path[2],
           );
-          if (path[0] === "topics" && stream?.output.kind === "converted") {
-            const converterId = stream.output.converterId;
+          if (path[0] === "topics" && stream?.origin.kind === "converted") {
+            const converterId = stream.origin.converterId;
             const settings = messageConverters?.find(
               (entry) => getConverterId(entry) === converterId,
             )?.panelSettings?.[interfaceMode === "image" ? "Image" : "3D"];
@@ -409,11 +409,11 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
         enableFilter: true,
         focusedPath: focusedSettingsPath,
         nodes: settingsTree ?? {},
-        topicOutputs: renderer?.renderStreams.filter((output) =>
+        messageStreams: renderer?.renderStreams.filter((output) =>
           schemaSubscriptions.has(output.schemaName),
         ),
       },
-      { handlesTopicOutputSettings: true },
+      { handlesMessageStreamSettings: true },
     );
   }, [actionHandler, context, focusedSettingsPath, settingsTree, renderer, schemaSubscriptions]);
 
@@ -697,8 +697,8 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
       newSubscriptions.push({
         topic: stream.topic,
         channelId: stream.channelId,
-        convertTo: stream.output.kind === "converted" ? stream.schemaName : undefined,
-        converterId: stream.output.kind === "converted" ? stream.output.converterId : undefined,
+        convertTo: stream.origin.kind === "converted" ? stream.schemaName : undefined,
+        converterId: stream.origin.kind === "converted" ? stream.origin.converterId : undefined,
         preload: subscription.preload,
         // Mixed source schemas cannot safely share latest-per-topic sampling.
         sampling:
@@ -712,7 +712,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
       for (const subscription of schemaSubscriptions.get(output.schemaName) ?? []) {
         addSubscription(output, subscription);
       }
-      if (output.output.kind === "original") {
+      if (output.origin.kind === "original") {
         for (const subscription of topicSubscriptions.get(output.topic) ?? []) {
           addSubscription(output, subscription);
         }

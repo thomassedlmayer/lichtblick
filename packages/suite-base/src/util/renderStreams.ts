@@ -6,12 +6,12 @@
 
 import * as _ from "lodash-es";
 
-import { Channel, Topic, TopicOutput, TopicOutputDescriptor } from "@lichtblick/suite";
+import { Channel, MessageOrigin, MessageStreamDescriptor, Topic } from "@lichtblick/suite";
 
 import { outputSettingsPath } from "./channelSettings";
 import { advertisedChannels } from "./channels";
 
-export type RenderStream = TopicOutputDescriptor & {
+export type RenderStream = MessageStreamDescriptor & {
   channelId: string;
   /** Settings address shared by runtime actions and saved output overrides. */
   settingsPath: readonly string[];
@@ -44,7 +44,7 @@ export function renderStreams(
     );
     const sourceChannelId = (sameSchema?.length ?? 0) > 1 ? topic.channelId : undefined;
     const channelIdentity = sourceChannelId == undefined ? {} : { sourceChannelId };
-    const original: TopicOutput = {
+    const original: MessageOrigin = {
       kind: "original",
       sourceSchemaName: topic.schemaName,
       ...channelIdentity,
@@ -53,7 +53,7 @@ export function renderStreams(
       channelId: native.id,
       topic: topic.name,
       schemaName: topic.schemaName,
-      output: original,
+      origin: original,
       convertibleTo: topic.conversionOutputs == undefined ? topic.convertibleTo : undefined,
       label:
         sourceChannelId == undefined
@@ -71,7 +71,7 @@ export function renderStreams(
       if (converted == undefined) {
         continue;
       }
-      const output: TopicOutput = {
+      const origin: MessageOrigin = {
         kind: "converted",
         sourceSchemaName: topic.schemaName,
         converterId: conversion.converterId,
@@ -91,7 +91,7 @@ export function renderStreams(
         channelId: converted.id,
         topic: topic.name,
         schemaName: conversion.schemaName,
-        output,
+        origin,
         label: `${conversion.schemaName}${converterSuffix}${channelSuffix}`,
         converterLabel: `${converterName}${channelSuffix}`,
         defaultConfig: conversion.defaultConfig,
@@ -103,7 +103,7 @@ export function renderStreams(
   return unique.map((output) => ({
     ...output,
     settingsPath:
-      output.output.kind === "original" && counts[output.topic] === 1
+      output.origin.kind === "original" && counts[output.topic] === 1
         ? ["topics", output.topic]
         : outputSettingsPath(output),
   }));

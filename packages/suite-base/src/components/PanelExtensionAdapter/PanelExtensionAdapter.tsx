@@ -398,14 +398,14 @@ function PanelExtensionAdapter(
             const descriptor =
               path[2] == undefined
                 ? undefined
-                : settingsTreeRef.current?.topicOutputs?.find(
+                : settingsTreeRef.current?.messageStreams?.find(
                     (entry) => entry.topic === topicName && entry.channelId === path[2],
                   );
             if (descriptor?.channelId != undefined) {
-              if (descriptor.output.kind !== "converted") {
+              if (descriptor.origin.kind !== "converted") {
                 return;
               }
-              const converterId = descriptor.output.converterId;
+              const converterId = descriptor.origin.converterId;
               const settings = messageConverters?.find(
                 (converter) => getConverterId(converter) === converterId,
               )?.panelSettings?.[panelName];
@@ -415,8 +415,7 @@ function PanelExtensionAdapter(
               const effective = resolveOutputConfig(draft, descriptor, settings.defaultConfig);
               draft.channelSettings ??= {};
               draft.channelSettings[topicName] ??= {};
-              const outputKey = descriptor.channelId;
-              draft.channelSettings[topicName][outputKey] = effective;
+              draft.channelSettings[topicName][descriptor.channelId] = effective;
               if (action.action === "update") {
                 if (action.payload.value == undefined) {
                   _.unset(effective, path.slice(3));
@@ -640,14 +639,14 @@ function PanelExtensionAdapter(
         const actionHandler: typeof settings.actionHandler = (action) => {
           settings.actionHandler(action);
           const path = action.payload.path;
-          const isOutputAction = settings.topicOutputs?.some(
+          const isStreamAction = settings.messageStreams?.some(
             (entry) =>
               path[0] === "topics" &&
               entry.topic === path[1] &&
               entry.channelId != undefined &&
               entry.channelId === path[2],
           );
-          if (options?.handlesTopicOutputSettings !== true || isOutputAction !== true) {
+          if (options?.handlesMessageStreamSettings !== true || isStreamAction !== true) {
             extensionSettingsActionHandler(action);
           }
         };

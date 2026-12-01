@@ -62,12 +62,12 @@ describe("MessageHandler: synchronized = false", () => {
     const a = {
       ...base,
       channelId: "opaque-A",
-      output: { kind: "converted" as const, sourceSchemaName: "Objects", converterId: "A" },
+      origin: { kind: "converted" as const, sourceSchemaName: "Objects", converterId: "A" },
     };
     const b = {
       ...base,
       channelId: "opaque-B",
-      output: { kind: "converted" as const, sourceSchemaName: "Objects", converterId: "B" },
+      origin: { kind: "converted" as const, sourceSchemaName: "Objects", converterId: "B" },
     };
     handler.handleAnnotations(a);
     handler.handleAnnotations(b);

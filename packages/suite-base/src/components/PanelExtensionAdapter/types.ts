@@ -69,7 +69,7 @@ export type BuiltinPanelExtensionContext = {
   /** Built-in panels can handle output edits through their own configuration lifecycle. */
   updatePanelSettingsEditor: (
     settings: import("@lichtblick/suite").SettingsTree,
-    options?: { handlesTopicOutputSettings: boolean },
+    options?: { handlesMessageStreamSettings: boolean },
   ) => void;
   /**
    * Fetch an asset from Studio's asset manager.

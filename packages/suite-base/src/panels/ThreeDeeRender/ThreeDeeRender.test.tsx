@@ -193,7 +193,7 @@ describe("ThreeDeeRender", () => {
         channelId: "opaque-output",
         topic: "/input",
         schemaName: "Output",
-        output: {
+        origin: {
           kind: "converted" as const,
           sourceSchemaName: "Input",
           converterId: "A",
@@ -261,7 +261,7 @@ describe("ThreeDeeRender", () => {
         extensionCatalog.setState({ installedMessageConverters });
       });
       const editor = jest.mocked(context.updatePanelSettingsEditor).mock.lastCall!;
-      expect(editor[1]).toEqual({ handlesTopicOutputSettings: true });
+      expect(editor[1]).toEqual({ handlesMessageStreamSettings: true });
       const subscriptionUpdates = subscribe.mock.calls.length;
       act(() => {
         editor[0].actionHandler({

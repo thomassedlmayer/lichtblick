@@ -197,7 +197,7 @@ describe("PanelExtensionAdapter", () => {
   it.each([
     false,
     true,
-  ])("dispatches output settings once (panel handles outputs: %s)", async (handlesTopicOutputSettings) => {
+  ])("dispatches output settings once (panel handles outputs: %s)", async (handlesMessageStreamSettings) => {
     const updateTree = jest.fn();
     const spy = jest
       .spyOn(PanelStateContextProvider, "usePanelSettingsTreeUpdate")
@@ -225,7 +225,7 @@ describe("PanelExtensionAdapter", () => {
       channelId: `opaque:${entry.id}`,
       topic: "/objects",
       schemaName: "SceneUpdate",
-      output: {
+      origin: {
         kind: "converted" as const,
         sourceSchemaName: "Objects",
         converterId: getConverterId(entry),
@@ -242,10 +242,10 @@ describe("PanelExtensionAdapter", () => {
       context.updatePanelSettingsEditor(
         {
           actionHandler: () => order.push("native"),
-          topicOutputs: descriptors,
+          messageStreams: descriptors,
           nodes: {},
         },
-        { handlesTopicOutputSettings },
+        { handlesMessageStreamSettings },
       );
     };
     render(
@@ -276,7 +276,7 @@ describe("PanelExtensionAdapter", () => {
           value: 7,
         },
       });
-      if (handlesTopicOutputSettings) {
+      if (handlesMessageStreamSettings) {
         return;
       }
       const update = saveConfig.mock.calls[0]?.[0] as (
@@ -291,11 +291,11 @@ describe("PanelExtensionAdapter", () => {
       expect(saved.channelSettings["/objects"][keyB]).toEqual({ size: 2 });
       expect(saved.topics).toEqual(initialConfig.topics);
     });
-    expect(order).toEqual(handlesTopicOutputSettings ? ["native"] : ["native", "converter"]);
-    expect(saveConfig).toHaveBeenCalledTimes(handlesTopicOutputSettings ? 0 : 1);
-    expect(handlerA).toHaveBeenCalledTimes(handlesTopicOutputSettings ? 0 : 1);
+    expect(order).toEqual(handlesMessageStreamSettings ? ["native"] : ["native", "converter"]);
+    expect(saveConfig).toHaveBeenCalledTimes(handlesMessageStreamSettings ? 0 : 1);
+    expect(handlerA).toHaveBeenCalledTimes(handlesMessageStreamSettings ? 0 : 1);
     expect(handlerB).not.toHaveBeenCalled();
-    if (handlesTopicOutputSettings) {
+    if (handlesMessageStreamSettings) {
       spy.mockRestore();
       return;
     }

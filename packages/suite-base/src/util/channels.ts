@@ -29,19 +29,19 @@ export function convertedChannelId(inputChannelId: string, converterId: string):
 
 /** Logical identity for renderer events from hosts that omit channel IDs. */
 export function logicalOutputChannelId(
-  event: Pick<MessageEvent, "topic" | "schemaName" | "output">,
+  event: Pick<MessageEvent, "topic" | "schemaName" | "origin">,
 ): string {
-  return event.output?.kind === "converted"
+  return event.origin?.kind === "converted"
     ? convertedChannelId(
-        nativeChannelId(event.topic, event.output.sourceSchemaName),
-        event.output.converterId,
+        nativeChannelId(event.topic, event.origin.sourceSchemaName),
+        event.origin.converterId,
       )
     : nativeChannelId(event.topic, event.schemaName);
 }
 
 /** Renderer grouping uses advertised IDs, including virtual outputs, before logical fallback. */
 export function messageOutputChannelId(
-  event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">,
+  event: Pick<MessageEvent, "topic" | "schemaName" | "origin" | "channelId">,
 ): string {
   return event.channelId ?? logicalOutputChannelId(event);
 }

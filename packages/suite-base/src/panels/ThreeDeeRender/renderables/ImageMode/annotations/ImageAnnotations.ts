@@ -42,7 +42,7 @@ interface ImageAnnotationsContext {
   initialPixelRatio: number;
   streams(): readonly RenderStream[];
   getMessageChannelId?: (
-    event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">,
+    event: Pick<MessageEvent, "topic" | "schemaName" | "origin" | "channelId">,
   ) => string;
   streamLabel?: (channelId: string) => string;
   settingsEntry?: (channelId: string, node: SettingsTreeEntry["node"]) => SettingsTreeEntry;

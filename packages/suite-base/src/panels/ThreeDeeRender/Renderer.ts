@@ -236,7 +236,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
   public getRenderStreamId(
     event: Pick<
       MessageEvent,
-      "topic" | "schemaName" | "output" | "channelId" | "originalMessageEvent"
+      "topic" | "schemaName" | "origin" | "channelId" | "originalMessageEvent"
     >,
   ): string {
     if (event.channelId != undefined) {
@@ -314,7 +314,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
         ...node,
         label: path.length === 2 ? (output?.topic ?? node.label) : output?.label,
         labelBadge:
-          output?.output.kind === "converted"
+          output?.origin.kind === "converted"
             ? { text: i18next.t("panelSettings:converted"), tooltip: output.converterLabel }
             : undefined,
       },
@@ -331,7 +331,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       return;
     }
     if (
-      stream.output.kind === "original" &&
+      stream.origin.kind === "original" &&
       stream.settingsPath.length === 2 &&
       draft.channelSettings?.[stream.topic]?.[channelId] == undefined
     ) {
@@ -1244,7 +1244,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
                 entry.channelId === stream.channelId &&
                 entry.topic === stream.topic &&
                 entry.schemaName === stream.schemaName &&
-                _.isEqual(entry.output, stream.output),
+                _.isEqual(entry.origin, stream.origin),
             ),
         )
         .map((stream) => stream.channelId),
@@ -1335,7 +1335,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
           node: {
             label: stream.label,
             labelBadge:
-              stream.output.kind === "converted"
+              stream.origin.kind === "converted"
                 ? { text: i18next.t("panelSettings:converted"), tooltip: stream.converterLabel }
                 : undefined,
             fields: {},

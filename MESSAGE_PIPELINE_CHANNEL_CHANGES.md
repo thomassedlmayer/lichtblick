@@ -149,14 +149,14 @@ export type Subscription = {
 An explicit native channel selection clears conversion selectors during channel
 resolution. An explicit virtual selection supplies them from the channel catalog.
 
-### `MessageEvent`: stream identity and output provenance
+### `MessageEvent`: stream identity and message origin
 
 On `main`, an event already carries `topic`, `schemaName`, timestamps, payload,
 optional `topicConfig`, and optional `originalMessageEvent`. Those members remain.
 
 ```ts
 // Added types
-export type TopicOutput =
+export type MessageOrigin =
   | {
       kind: "original";
       sourceSchemaName: string;
@@ -169,24 +169,24 @@ export type TopicOutput =
       sourceChannelId?: string;
     };
 
-export type TopicOutputDescriptor = {
+export type MessageStreamDescriptor = {
   channelId?: string;
   topic: string;
   schemaName: string;
-  output: TopicOutput;
+  origin: MessageOrigin;
 };
 
 // Added MessageEvent members
 export type MessageEvent<T = unknown> = {
   channelId?: string;
-  output?: TopicOutput;
+  origin?: MessageOrigin;
   // ...unchanged members
 };
 ```
 
 A converted event carries the virtual channel ID, destination `schemaName`, and
 converter output metadata. Its `topic` remains the source topic, and its input
-remains accessible through `originalMessageEvent`. Missing `output` metadata
+remains accessible through `originalMessageEvent`. Missing `origin` metadata
 denotes original data. Renderer routing uses the event's channel ID, with a logical
 topic/schema and converter fallback for events without IDs.
 
@@ -225,7 +225,7 @@ id?: string;
 displayName?: string;
 
 // Added to SettingsTree
-topicOutputs?: readonly TopicOutputDescriptor[];
+messageStreams?: readonly MessageStreamDescriptor[];
 
 // Added to SettingsTreeNode
 labelBadge?: { text: string; tooltip?: string };
@@ -348,7 +348,7 @@ panelType?: string;
 // BuiltinPanelExtensionContext extends the settings editor internally
 updatePanelSettingsEditor: (
   settings: SettingsTree,
-  options?: { handlesTopicOutputSettings: boolean },
+  options?: { handlesMessageStreamSettings: boolean },
 ) => void;
 ```
 
@@ -392,7 +392,7 @@ channelSettings?: Record<string, Record<string, Partial<BaseSettings>>>;
 The added storage is `channelSettings[realTopic][channelId]`. Native channels and
 converter outputs use their advertised channel IDs for both runtime addressing
 and saved overrides; the real topic remains the outer grouping key.
-`channelSettings` includes native and converted channels. `SettingsTree.topicOutputs`
+`channelSettings` includes native and converted channels. `SettingsTree.messageStreams`
 is a separate descriptor list for settings-editor integration; it does not store
 channel settings.
 
@@ -425,7 +425,7 @@ following members to address individual native channels and converter outputs:
 readonly renderStreams: readonly RenderStream[];
 getStreamSettings(channelId: string): Partial<BaseSettings> | undefined;
 getStreamSettingsByChannel(): ReadonlyMap<string, Partial<BaseSettings>>;
-getRenderStreamId(event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">): string;
+getRenderStreamId(event: Pick<MessageEvent, "topic" | "schemaName" | "origin" | "channelId">): string;
 getStreamTopicName(channelId: string): string;
 resolveStreamSelection(selection: string | undefined, schemas: ReadonlySet<string>): string | undefined;
 getStreamLabel(channelId: string): string;

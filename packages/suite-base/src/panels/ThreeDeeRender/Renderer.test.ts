@@ -721,13 +721,13 @@ describe("3D Renderer", () => {
     for (const output of renderer.renderStreams) {
       const path = renderer.getStreamSettingsPath(output.channelId);
       const node = nodes?.[path[2]!];
-      expect(node?.label).toBe(`foxglove.SceneUpdate · channel ${output.output.sourceChannelId}`);
+      expect(node?.label).toBe(`foxglove.SceneUpdate · channel ${output.origin.sourceChannelId}`);
       expect(node?.labelBadge).toEqual(
-        output.output.kind === "original"
+        output.origin.kind === "original"
           ? undefined
           : {
               text: "Converted",
-              tooltip: `Scene converter · channel ${output.output.sourceChannelId}`,
+              tooltip: `Scene converter · channel ${output.origin.sourceChannelId}`,
             },
       );
     }
@@ -750,7 +750,7 @@ describe("3D Renderer", () => {
         ...events[1]!,
         channelId: converted.channelId,
         originalMessageEvent: events[1]!,
-        output: {
+        origin: {
           kind: "converted",
           sourceSchemaName: "foxglove.SceneUpdate",
           converterId: "A",
@@ -814,7 +814,7 @@ describe("3D Renderer", () => {
       subscription.handler({
         topic: "/scene",
         schemaName: "foxglove.SceneUpdate",
-        output: output.output,
+        origin: output.origin,
         message: {
           entities: [{ id: "same-id", cubes: [{ size: { x: 1, y: 1, z: 1 } }] }],
           deletions: [],
@@ -831,7 +831,7 @@ describe("3D Renderer", () => {
     subscription.handler({
       topic: "/scene",
       schemaName: "foxglove.SceneUpdate",
-      output: a.output,
+      origin: a.origin,
       message: {
         entities: [],
         deletions: [{ type: SceneEntityDeletionType.MATCHING_ID, id: "same-id" }],
@@ -1025,7 +1025,7 @@ describe("3D Renderer", () => {
     expect(renderer.getRenderStreamId(event)).not.toBe("A");
     expect(renderer.getRenderStreamId(event)).not.toBe("B");
     const converted = renderer.renderStreams[2]!;
-    expect(renderer.getRenderStreamId({ ...event, output: converted.output })).toBe(
+    expect(renderer.getRenderStreamId({ ...event, origin: converted.origin })).toBe(
       "opaque-output",
     );
     expect(renderer.resolveStreamSelection(converted.channelId, new Set([event.schemaName]))).toBe(

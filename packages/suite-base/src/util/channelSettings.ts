@@ -3,7 +3,7 @@
 
 import * as _ from "lodash-es";
 
-import { Immutable, SettingsTreeAction, TopicOutputDescriptor } from "@lichtblick/suite";
+import { Immutable, MessageStreamDescriptor, SettingsTreeAction } from "@lichtblick/suite";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
 
 export type ChannelSettingsConfig = {
@@ -36,7 +36,7 @@ export function withSettingsPath(
   }
 }
 
-export function outputSettingsPath(descriptor: Immutable<TopicOutputDescriptor>): string[] {
+export function outputSettingsPath(descriptor: Immutable<MessageStreamDescriptor>): string[] {
   return descriptor.channelId == undefined
     ? ["topics", descriptor.topic]
     : ["topics", descriptor.topic, descriptor.channelId];
@@ -45,7 +45,7 @@ export function outputSettingsPath(descriptor: Immutable<TopicOutputDescriptor>)
 /** Always return independent mutable settings; reading never writes to the layout. */
 export function resolveOutputConfig(
   config: ChannelSettingsConfig | undefined,
-  descriptor: Immutable<TopicOutputDescriptor>,
+  descriptor: Immutable<MessageStreamDescriptor>,
   defaults?: unknown,
   panelDefaults?: unknown,
 ): Record<string, unknown> {

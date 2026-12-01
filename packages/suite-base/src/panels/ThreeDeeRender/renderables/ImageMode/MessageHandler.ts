@@ -175,7 +175,7 @@ export class MessageHandler implements IMessageHandler {
     config: Immutable<Config>,
     hud: HUDItemManager,
     private readonly resolveChannelId: (
-      event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">,
+      event: Pick<MessageEvent, "topic" | "schemaName" | "origin" | "channelId">,
     ) => string = (event) => event.topic,
   ) {
     this.#config = config;

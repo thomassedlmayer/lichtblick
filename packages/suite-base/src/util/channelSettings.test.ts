@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2023-2026 Bayerische Motoren Werke Aktiengesellschaft (BMW AG)<lichtblick@bmwgroup.com>
 // SPDX-License-Identifier: MPL-2.0
 
-import { MessageEvent, TopicOutputDescriptor } from "@lichtblick/suite";
+import { MessageEvent, MessageStreamDescriptor } from "@lichtblick/suite";
 import {
   convertedChannelId,
   nativeChannelId,
@@ -11,14 +11,14 @@ import { renderStreams } from "@lichtblick/suite-base/util/renderStreams";
 
 import { getConverterId, resolveOutputConfig } from "./channelSettings";
 
-const output: TopicOutputDescriptor = {
+const stream: MessageStreamDescriptor = {
   channelId: "converted-A",
   topic: "/objects",
   schemaName: "SceneUpdate",
-  output: { kind: "converted", sourceSchemaName: "Objects", converterId: "A" },
+  origin: { kind: "converted", sourceSchemaName: "Objects", converterId: "A" },
 };
 
-describe("topic output identity and saved settings", () => {
+describe("message stream identity and saved settings", () => {
   it("retains unavailable overrides without attaching them to replacement channel IDs", () => {
     const input = {
       name: "/objects",
@@ -104,16 +104,16 @@ describe("topic output identity and saved settings", () => {
 
   it("ignores intermediate overrides and inherits only main's real-topic settings", () => {
     const config = {
-      topics: { [output.topic]: { size: 3 } },
+      topics: { [stream.topic]: { size: 3 } },
       channelSettings: {
-        [output.topic]: {
+        [stream.topic]: {
           '["/objects","Objects","converted","A"]': { size: 7 },
           '["/objects","Objects","converted","A","2"]': { size: 9 },
         },
       },
     };
     const snapshot = JSON.stringify(config);
-    expect(resolveOutputConfig(config, output)).toEqual({ size: 3 });
+    expect(resolveOutputConfig(config, stream)).toEqual({ size: 3 });
     expect(JSON.stringify(config)).toBe(snapshot);
   });
   it("retains stable registration identity across reloads and distinguishes same-schema registrations", () => {
@@ -131,7 +131,7 @@ describe("topic output identity and saved settings", () => {
   });
 
   it("groups by explicit IDs and uses logical channel identity when IDs are absent", () => {
-    const event = { topic: "/objects", schemaName: "SceneUpdate", output: output.output };
+    const event = { topic: "/objects", schemaName: "SceneUpdate", origin: stream.origin };
     expect(messageOutputChannelId({ ...event, channelId: "opaque-A" })).toBe("opaque-A");
     expect(messageOutputChannelId(event)).toBe(
       convertedChannelId(nativeChannelId("/objects", "Objects"), "A"),
@@ -139,7 +139,7 @@ describe("topic output identity and saved settings", () => {
     expect(messageOutputChannelId(event)).not.toBe(
       messageOutputChannelId({
         ...event,
-        output: { ...output.output, kind: "converted", converterId: "B" },
+        origin: { ...stream.origin, kind: "converted", converterId: "B" },
       }),
     );
     expect(messageOutputChannelId(event)).not.toBe(
@@ -155,21 +155,21 @@ describe("topic output identity and saved settings", () => {
       topics: { "/objects": { visible: true, nested: { color: "red" } } },
       channelSettings: {} as Record<string, Record<string, unknown>>,
     };
-    const settings = resolveOutputConfig(config, output, { nested: { size: 3 } });
+    const settings = resolveOutputConfig(config, stream, { nested: { size: 3 } });
     expect(settings).toEqual({ visible: true, nested: { color: "red", size: 3 } });
     expect(config.channelSettings).toEqual({});
-    config.channelSettings[output.topic] = { [output.channelId!]: settings };
+    config.channelSettings[stream.topic] = { [stream.channelId!]: settings };
     config.topics["/objects"].nested.color = "blue";
     config.topics["/objects"].visible = false;
-    expect(resolveOutputConfig(config, output)).toEqual({
+    expect(resolveOutputConfig(config, stream)).toEqual({
       visible: true,
       nested: { color: "red", size: 3 },
     });
     expect(
       resolveOutputConfig(config, {
-        ...output,
+        ...stream,
         channelId: "converted-B",
-        output: { ...output.output, kind: "converted", converterId: "B" },
+        origin: { ...stream.origin, kind: "converted", converterId: "B" },
       }),
     ).toEqual({ visible: false, nested: { color: "blue" } });
   });

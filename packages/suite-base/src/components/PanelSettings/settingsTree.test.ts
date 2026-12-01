@@ -86,7 +86,7 @@ describe("buildSettingsTree", () => {
       channelId: "opaque:output",
       topic: "/objects",
       schemaName: "Output",
-      output: {
+      origin: {
         kind: "converted" as const,
         sourceSchemaName: "Input",
         converterId: getConverterId(converter),
@@ -114,7 +114,7 @@ describe("buildSettingsTree", () => {
       config,
       panelType: "myPanelType",
       messageConverters: [converter],
-      settingsTree: { nodes, actionHandler: jest.fn(), topicOutputs: [descriptor] },
+      settingsTree: { nodes, actionHandler: jest.fn(), messageStreams: [descriptor] },
     });
     expect(result?.nodes.topics?.children?.["/objects"]?.children?.["opaque:output"]?.label).toBe(
       "saved",

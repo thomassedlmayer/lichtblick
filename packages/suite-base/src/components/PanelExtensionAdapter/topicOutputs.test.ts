@@ -121,13 +121,13 @@ describe("independent converter outputs", () => {
     expect(outputs).toHaveLength(2);
     expect(outputs[0]).toMatchObject({
       topic: original.topic,
-      output: { converterId: "A" },
+      origin: { converterId: "A" },
       message: { size: 7 },
       topicConfig: { size: 7 },
     });
     expect(outputs[1]).toMatchObject({
       topic: original.topic,
-      output: { converterId: "B" },
+      origin: { converterId: "B" },
       message: { legacy: true, size: 1 },
     });
     expect(outputs[0]?.originalMessageEvent).toBe(original);
@@ -193,7 +193,7 @@ describe("independent converter outputs", () => {
       messages.push(...batch);
     }
     expect(messages).toHaveLength(1);
-    expect(messages[0]).toMatchObject({ output: { converterId: "A" }, topicConfig: { size: 5 } });
+    expect(messages[0]).toMatchObject({ origin: { converterId: "A" }, topicConfig: { size: 5 } });
   });
 
   it("builds settings only from the corresponding converter registration", () => {
@@ -202,7 +202,7 @@ describe("independent converter outputs", () => {
       channelId: convertedChannelId(nativeChannelId(original.topic, "Objects"), entry.converterId!),
       topic: original.topic,
       schemaName: entry.toSchemaName,
-      output: {
+      origin: {
         kind: "converted" as const,
         sourceSchemaName: entry.fromSchemaName,
         converterId: entry.converterId!,
@@ -210,7 +210,7 @@ describe("independent converter outputs", () => {
     }));
     const tree: SettingsTree = {
       actionHandler: jest.fn(),
-      topicOutputs: descriptors,
+      messageStreams: descriptors,
       nodes: {
         topics: {
           children: {

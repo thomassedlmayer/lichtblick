@@ -185,7 +185,7 @@ describe("filterCompressedVideoQueue", () => {
   it("keeps independent logical converter queues when channel IDs are absent", () => {
     const queued = ["A", "B"].map((converterId, i) => ({
       ...videoMessageEvent("/shared", h264Keyframe(), i + 1),
-      output: { kind: "converted" as const, sourceSchemaName: "Input", converterId },
+      origin: { kind: "converted" as const, sourceSchemaName: "Input", converterId },
     }));
     const latestKey = { ...queued[0]!, receiveTime: { sec: 3, nsec: 0 } };
     expect(filterCompressedVideoQueue([...queued, latestKey])).toEqual([queued[1], latestKey]);

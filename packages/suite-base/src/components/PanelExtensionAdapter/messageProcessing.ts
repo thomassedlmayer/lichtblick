@@ -73,7 +73,7 @@ export function convertMessage(
       emitAlert,
     };
     try {
-      const output = {
+      const origin = {
         kind: "converted" as const,
         sourceSchemaName: messageEvent.schemaName,
         converterId: getConverterId(converter),
@@ -90,7 +90,7 @@ export function convertMessage(
               {
                 topic: messageEvent.topic,
                 schemaName: converter.toSchemaName,
-                output,
+                origin,
                 channelId,
               },
               context.panelType == undefined
@@ -98,14 +98,13 @@ export function convertMessage(
                 : converter.panelSettings?.[context.panelType]?.defaultConfig,
             );
       if (context?.config != undefined && context.outputConfigCache != undefined) {
-        const outputKey = channelId;
-        const cachedConfig = context.outputConfigCache.get(outputKey);
+        const cachedConfig = context.outputConfigCache.get(channelId);
         // Stateful converters may use settings identity to track entities between messages.
         // Keep that identity until this output's effective settings actually change.
         if (cachedConfig != undefined && _.isEqual(cachedConfig, topicConfig)) {
           topicConfig = cachedConfig;
         } else {
-          context.outputConfigCache.set(outputKey, topicConfig as Record<string, unknown>);
+          context.outputConfigCache.set(channelId, topicConfig as Record<string, unknown>);
         }
       }
       const convertedMessage = converter.converter(
@@ -127,7 +126,7 @@ export function convertMessage(
         originalMessageEvent: messageEvent,
         sizeInBytes: messageEvent.sizeInBytes,
         topicConfig,
-        output,
+        origin,
       });
     } catch (e) {
       const error =

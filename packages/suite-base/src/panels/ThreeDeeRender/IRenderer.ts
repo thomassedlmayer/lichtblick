@@ -265,7 +265,7 @@ export interface IRenderer extends EventEmitter<RendererEvents> {
   getStreamSettingsByChannel(): ReadonlyMap<string, Partial<BaseSettings>>;
   getStreamSettings(channelId: string): Partial<BaseSettings> | undefined;
   getRenderStreamId(
-    event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">,
+    event: Pick<MessageEvent, "topic" | "schemaName" | "origin" | "channelId">,
   ): string;
   getStreamTopicName(channelId: string): string;
   resolveStreamSelection(
