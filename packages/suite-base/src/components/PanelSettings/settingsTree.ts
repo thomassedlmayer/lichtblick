@@ -6,6 +6,11 @@ import * as _ from "lodash-es";
 import { Immutable, SettingsTree, SettingsTreeNode } from "@lichtblick/suite";
 import { getTopicToSchemaNameMap } from "@lichtblick/suite-base/components/MessagePipeline/selectors";
 import { BuildSettingsTreeProps } from "@lichtblick/suite-base/components/PanelSettings/types";
+import {
+  getConverterId,
+  outputSettingsPath,
+  resolveOutputConfig,
+} from "@lichtblick/suite-base/util/channelSettings";
 import { maybeCast } from "@lichtblick/suite-base/util/maybeCast";
 
 export const buildSettingsTree = ({
@@ -14,9 +19,34 @@ export const buildSettingsTree = ({
   messagePipelineState,
   panelType,
   settingsTree,
+  messageConverters,
 }: BuildSettingsTreeProps): Immutable<SettingsTree> | undefined => {
   if (panelType == undefined || settingsTree == undefined) {
     return undefined;
+  }
+
+  if (settingsTree.messageStreams != undefined) {
+    const nodes = _.cloneDeep(settingsTree.nodes);
+    for (const descriptor of settingsTree.messageStreams) {
+      if (descriptor.origin.kind !== "converted") {
+        continue;
+      }
+      const converterId = descriptor.origin.converterId;
+      const settings = messageConverters?.find(
+        (converter) => getConverterId(converter) === converterId,
+      )?.panelSettings?.[panelType];
+      if (settings == undefined) {
+        continue;
+      }
+      const path = outputSettingsPath(descriptor);
+      const topicNode = nodes.topics?.children?.[descriptor.topic];
+      const outputNode = topicNode?.children?.[path[2]!];
+      if (outputNode != undefined) {
+        const effectiveConfig = resolveOutputConfig(config, descriptor, settings.defaultConfig);
+        _.merge(outputNode, settings.settings(effectiveConfig));
+      }
+    }
+    return { ...settingsTree, nodes };
   }
 
   const topicToSchemaNameMap = getTopicToSchemaNameMap(messagePipelineState());

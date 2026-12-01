@@ -12,8 +12,15 @@ import { Immutable, MessageEvent, MessageConverterContext, Subscription } from "
 import { GlobalVariables } from "@lichtblick/suite-base/hooks/useGlobalVariables";
 import { Topic as PlayerTopic } from "@lichtblick/suite-base/players/types";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
+import {
+  getConverterId,
+  resolveOutputConfig,
+  ChannelSettingsConfig,
+} from "@lichtblick/suite-base/util/channelSettings";
+import { convertedChannelId, messageChannelId } from "@lichtblick/suite-base/util/channels";
 import { formatTimeRaw } from "@lichtblick/suite-base/util/time";
 
+import { ResolvedSubscription, resolveSubscriptions } from "./subscriptionResolution";
 import type { MessageConverterAlertHandler } from "./types";
 
 // Branded string to ensure that users go through the `converterKey` function to compute a lookup key
@@ -23,14 +30,18 @@ type TopicSchemaConverterMap = Map<ConverterKey, InstalledMessageConverter[]>;
 
 type ConvertMessageContext = {
   emitAlert?: MessageConverterAlertHandler;
+  config?: ChannelSettingsConfig;
+  panelType?: string;
+  outputConfigCache?: Map<string, Record<string, unknown>>;
 };
 
 // Create a string lookup key from a message event
 //
-// The string key uses a newline delimeter to avoid producting the same key for topic/schema name
-// values that might concatenate to the same string. i.e. "topic" "schema" and "topics" "chema".
-function converterKey(topic: string, schema: string): ConverterKey {
-  return (topic + "\n" + schema) as ConverterKey;
+// JSON tuple encoding keeps unrestricted topic and schema strings unambiguous.
+function converterKey(topic: string, schema: string, channelId?: string): ConverterKey {
+  return JSON.stringify(
+    channelId == undefined ? [topic, schema] : [topic, schema, channelId],
+  ) as ConverterKey;
 }
 
 /**
@@ -45,8 +56,16 @@ export function convertMessage(
   context?: ConvertMessageContext,
 ): void {
   const key = converterKey(messageEvent.topic, messageEvent.schemaName);
-  const matchedConverters = converters.get(key);
-  for (const converter of matchedConverters ?? []) {
+  const matchedConverters = _.uniqBy(
+    [
+      ...(converters.get(key) ?? []),
+      ...(converters.get(
+        converterKey(messageEvent.topic, messageEvent.schemaName, messageChannelId(messageEvent)),
+      ) ?? []),
+    ],
+    getConverterId,
+  );
+  for (const converter of matchedConverters) {
     const emitAlert: MessageConverterContext["emitAlert"] = (alert, alertId) => {
       context?.emitAlert?.(converter, alert, alertId);
     };
@@ -54,9 +73,43 @@ export function convertMessage(
       emitAlert,
     };
     try {
+      const origin = {
+        kind: "converted" as const,
+        sourceSchemaName: messageEvent.schemaName,
+        converterId: getConverterId(converter),
+      };
+      const channelId = convertedChannelId(
+        messageChannelId(messageEvent),
+        getConverterId(converter),
+      );
+      let topicConfig =
+        context?.config == undefined
+          ? messageEvent.topicConfig
+          : resolveOutputConfig(
+              context.config,
+              {
+                topic: messageEvent.topic,
+                schemaName: converter.toSchemaName,
+                origin,
+                channelId,
+              },
+              context.panelType == undefined
+                ? undefined
+                : converter.panelSettings?.[context.panelType]?.defaultConfig,
+            );
+      if (context?.config != undefined && context.outputConfigCache != undefined) {
+        const cachedConfig = context.outputConfigCache.get(channelId);
+        // Stateful converters may use settings identity to track entities between messages.
+        // Keep that identity until this output's effective settings actually change.
+        if (cachedConfig != undefined && _.isEqual(cachedConfig, topicConfig)) {
+          topicConfig = cachedConfig;
+        } else {
+          context.outputConfigCache.set(channelId, topicConfig as Record<string, unknown>);
+        }
+      }
       const convertedMessage = converter.converter(
         messageEvent.message,
-        messageEvent,
+        { ...messageEvent, topicConfig },
         globalVariables,
         converterContext,
       );
@@ -66,12 +119,14 @@ export function convertMessage(
       }
       convertedMessages.push({
         topic: messageEvent.topic,
+        channelId,
         schemaName: converter.toSchemaName,
         receiveTime: messageEvent.receiveTime,
         message: convertedMessage,
         originalMessageEvent: messageEvent,
         sizeInBytes: messageEvent.sizeInBytes,
-        topicConfig: messageEvent.topicConfig,
+        topicConfig,
+        origin,
       });
     } catch (e) {
       const error =
@@ -103,9 +158,9 @@ export function mapDifference<K, V>(a: Map<K, V[]>, b: undefined | Map<K, V[]>):
 }
 
 export type TopicSchemaConversions = {
-  // Topics which we are subscribed without a conversion, these are topics we
-  // want to receive the original message.
-  unconvertedSubscriptionTopics: Set<string>;
+  resolvedSubscriptions: readonly ResolvedSubscription[];
+  // Native subscriptions retain channel selectors for exact message delivery.
+  originalSubscriptions: Subscription[];
 
   // When a subscription with a convertTo exists, we use this map to lookup a
   // converter which can produce the desired output message schema. The keys for
@@ -119,8 +174,8 @@ export type TopicSchemaConversions = {
 };
 
 /**
- * Builds a set of topics we can render without conversion and a map of
- * converterKey -> converter arguments we use to produce converted messages.
+ * Resolves native subscriptions and a map of converterKey -> converter arguments
+ * used to produce converted messages.
  *
  * This will be memoized for performance so the inputs should be stable.
  */
@@ -129,64 +184,37 @@ export function collateTopicSchemaConversions(
   sortedTopics: readonly PlayerTopic[],
   messageConverters: undefined | readonly InstalledMessageConverter[],
 ): TopicSchemaConversions {
+  return collateResolvedSubscriptions(
+    resolveSubscriptions(subscriptions, sortedTopics, messageConverters),
+  );
+}
+
+/** Derive delivery dispatch from resolved selections without resolving discovery again. */
+export function collateResolvedSubscriptions(
+  resolvedSubscriptions: readonly ResolvedSubscription[],
+): TopicSchemaConversions {
   const topicSchemaConverters: TopicSchemaConverterMap = new Map();
-  const unconvertedSubscriptionTopics = new Set<string>();
-
-  // Bin the subscriptions into two sets: those which want a conversion and those that do not.
-  //
-  // For the subscriptions that want a conversion, if the topic schemaName matches the requested
-  // convertTo, then we don't need to do a conversion.
-  for (const subscription of subscriptions) {
-    if (!subscription.convertTo) {
-      unconvertedSubscriptionTopics.add(subscription.topic);
+  const originalSubscriptions: Subscription[] = [];
+  for (const resolved of resolvedSubscriptions) {
+    const { subscription, input, output } = resolved;
+    if (output.kind === "native") {
+      originalSubscriptions.push(subscription);
       continue;
     }
-
-    // If the convertTo is the same as the original schema for the topic then we don't need to
-    // perform a conversion.
-    const noConversion = sortedTopics.find(
-      (topic) => topic.name === subscription.topic && topic.schemaName === subscription.convertTo,
-    );
-    if (noConversion) {
-      unconvertedSubscriptionTopics.add(noConversion.name);
-      continue;
-    }
-
-    // Since we don't have an existing topic with out destination schema we need to find
-    // a converter that will convert from the topic to the desired schema
-    const subscriberTopic = sortedTopics.find((topic) => topic.name === subscription.topic);
-    if (!subscriberTopic) {
-      continue;
-    }
-
-    const key = converterKey(subscription.topic, subscriberTopic.schemaName ?? "<no-schema>");
-    let existingConverters = topicSchemaConverters.get(key);
-
-    // We've already stored a converter for this topic to convertTo
-    const haveConverter = existingConverters?.find(
-      (conv) => conv.toSchemaName === subscription.convertTo,
-    );
-    if (haveConverter) {
-      continue;
-    }
-
-    // Find a converter that can go from the original topic schema to the target schema
-    const converters = (messageConverters ?? []).filter(
-      (conv) =>
-        conv.fromSchemaName === subscriberTopic.schemaName &&
-        conv.toSchemaName === subscription.convertTo,
-    );
-    // Prefer 'local' converters over 'org' provided ones
-    const converter = _.minBy(converters, (conv) => conv.extensionNamespace ?? "unknown");
-
-    if (converter) {
-      existingConverters ??= [];
-      existingConverters.push(converter);
-      topicSchemaConverters.set(key, existingConverters);
+    for (const { inputSchemaName, converter } of resolved.converters) {
+      const key = converterKey(
+        subscription.topic,
+        inputSchemaName,
+        input.kind === "channel" ? input.channelId : undefined,
+      );
+      const existing = topicSchemaConverters.get(key) ?? [];
+      if (!existing.some((entry) => getConverterId(entry) === getConverterId(converter))) {
+        existing.push(converter);
+        topicSchemaConverters.set(key, existing);
+      }
     }
   }
-
-  return { unconvertedSubscriptionTopics, topicSchemaConverters };
+  return { resolvedSubscriptions, originalSubscriptions, topicSchemaConverters };
 }
 
 /**
@@ -236,4 +264,16 @@ export function forEachSortedArrays<Item>(
       break;
     }
   }
+}
+
+/** Native delivery uses the same exact channel selection in current frames and history. */
+export function wantsOriginalMessage(
+  event: Immutable<MessageEvent>,
+  subscriptions: readonly Subscription[],
+): boolean {
+  return subscriptions.some(
+    (subscription) =>
+      subscription.topic === event.topic &&
+      (subscription.channelId == undefined || subscription.channelId === messageChannelId(event)),
+  );
 }

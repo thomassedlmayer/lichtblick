@@ -23,6 +23,8 @@ export type Asset = {
 };
 
 export type DraggedMessagePath = {
+  /** Exact native or virtual channel selected by the dragged row. */
+  channelId?: string;
   /** The full message path */
   path: string;
   /** The schema name of the top-level topic being dragged */
@@ -64,6 +66,11 @@ export type MessagePathDropConfig = {
  * extensions.
  */
 export type BuiltinPanelExtensionContext = {
+  /** Built-in panels can handle output edits through their own configuration lifecycle. */
+  updatePanelSettingsEditor: (
+    settings: import("@lichtblick/suite").SettingsTree,
+    options?: { handlesMessageStreamSettings: boolean },
+  ) => void;
   /**
    * Fetch an asset from Studio's asset manager.
    *
@@ -95,7 +102,7 @@ export type BuiltinPanelExtensionContext = {
    * clears the alert with the given `alertId`.
    */
   unstable_setAlert?: (alertId: string, alert: Immutable<PlayerAlert> | undefined) => void;
-} & PanelExtensionContext;
+} & Omit<PanelExtensionContext, "updatePanelSettingsEditor">;
 
 export type MessageConverterAlertHandler = (
   converter: InstalledMessageConverter,
@@ -104,8 +111,13 @@ export type MessageConverterAlertHandler = (
 ) => void;
 
 export type CreateMessageRangeIteratorParams = {
+  resolvedConversions?: import("./messageProcessing").TopicSchemaConversions;
+  channelId?: string;
   topic: string;
   convertTo?: string;
+  converterId?: string;
+  config?: import("@lichtblick/suite-base/util/channelSettings").ChannelSettingsConfig;
+  panelType?: string;
   rawBatchIterator: AsyncIterableIterator<Readonly<IteratorResult>>;
   sortedTopics: readonly Topic[];
   messageConverters: readonly InstalledMessageConverter[];

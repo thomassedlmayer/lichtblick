@@ -31,13 +31,17 @@ import {
 } from "@lichtblick/suite-base/players/types";
 import { HoverValue } from "@lichtblick/suite-base/types/hoverValue";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
+import { getConverterId } from "@lichtblick/suite-base/util/channelSettings";
+import { channelCatalog, messageChannelId } from "@lichtblick/suite-base/util/channels";
 
 import {
   collateTopicSchemaConversions,
+  collateResolvedSubscriptions,
   convertMessage,
   forEachSortedArrays,
   mapDifference,
   TopicSchemaConversions,
+  wantsOriginalMessage,
 } from "./messageProcessing";
 import type { MessageConverterAlertHandler } from "./types";
 
@@ -45,6 +49,7 @@ const EmptyParameters = new Map<string, ParameterValue>();
 
 export type RenderStateConfig = {
   topics: Record<string, unknown>;
+  channelSettings?: Record<string, Record<string, unknown>>;
 };
 
 export type BuilderRenderStateInput = Immutable<{
@@ -63,6 +68,7 @@ export type BuilderRenderStateInput = Immutable<{
   watchedFields: Set<string>;
   forceConversion: Set<string>;
   config?: RenderStateConfig | undefined;
+  panelType?: string;
 }>;
 
 type BuildRenderStateFn = (input: BuilderRenderStateInput) => Immutable<RenderState> | undefined;
@@ -78,6 +84,7 @@ type BuildRenderStateFn = (input: BuilderRenderStateInput) => Immutable<RenderSt
  * undefined if there's no update for rendering
  */
 function initRenderStateBuilder(): BuildRenderStateFn {
+  let prevConfig: BuilderRenderStateInput["config"];
   let prevVariables: Immutable<GlobalVariables> = EMPTY_GLOBAL_VARIABLES;
   let prevBlocks: undefined | Immutable<(undefined | MessageBlock)[]>;
   let prevSeekTime: number | undefined;
@@ -87,7 +94,10 @@ function initRenderStateBuilder(): BuildRenderStateFn {
   let prevSharedPanelState: BuilderRenderStateInput["sharedPanelState"];
   let prevCurrentFrame: Immutable<RenderState["currentFrame"]>;
   let prevCollatedConversions: undefined | TopicSchemaConversions;
+  let prevChannelTopics: BuilderRenderStateInput["sortedTopics"] | undefined;
+  let prevChannelConverters: BuilderRenderStateInput["messageConverters"];
   const lastMessageByTopic = new Map<string, MessageEvent>();
+  const outputConfigCache = new Map<string, Record<string, unknown>>();
 
   // Pull these memoized versions into the closure so they are scoped to the lifetime of
   // the panel.
@@ -128,11 +138,9 @@ function initRenderStateBuilder(): BuildRenderStateFn {
     } = input;
 
     const configTopics = config?.topics ?? {};
-
-    const topicToSchemaNameMap = _.mapValues(
-      _.keyBy(sortedTopics, "name"),
-      ({ schemaName }) => schemaName,
-    );
+    const configChanged =
+      !_.isEqual(config?.topics, prevConfig?.topics) ||
+      !_.isEqual(config?.channelSettings, prevConfig?.channelSettings);
 
     // Should render indicates whether any fields of render state are updated
     const shouldRender = { value: false };
@@ -148,7 +156,7 @@ function initRenderStateBuilder(): BuildRenderStateFn {
       sortedTopics,
       messageConverters,
     );
-    const { unconvertedSubscriptionTopics, topicSchemaConverters } = collatedConversions;
+    const { originalSubscriptions, topicSchemaConverters } = collatedConversions;
     const conversionsChanged = prevCollatedConversions !== collatedConversions;
     const newConverters = memoMapDifference(
       topicSchemaConverters,
@@ -196,6 +204,19 @@ function initRenderStateBuilder(): BuildRenderStateFn {
       }
     }
 
+    if (watchedFields.has("channels")) {
+      if (
+        sortedTopics !== prevChannelTopics ||
+        prevChannelConverters !== messageConverters ||
+        renderState.channels == undefined
+      ) {
+        renderState.channels = channelCatalog(sortedTopics, messageConverters);
+        prevChannelTopics = sortedTopics;
+        prevChannelConverters = messageConverters;
+        shouldRender.value = true;
+      }
+    }
+
     if (watchedFields.has("topics")) {
       if (sortedTopics !== prevSortedTopics || prevMessageConverters !== messageConverters) {
         shouldRender.value = true;
@@ -203,22 +224,48 @@ function initRenderStateBuilder(): BuildRenderStateFn {
         const topics = sortedTopics.map((topic): Topic => {
           const newTopic: Topic = {
             name: topic.name,
+            channelId: topic.channelId,
             schemaName: topic.schemaName ?? "",
           };
 
           if (messageConverters) {
             const convertibleTo: string[] = [];
+            const conversionOutputs: {
+              converterId: string;
+              schemaName: string;
+              displayName?: string;
+              defaultConfig?: unknown;
+            }[] = [];
 
             // find any converters that can convert _from_ the schema name of the topic
             // the _to_ names of the converter become additional schema names for the topic entry
-            for (const converter of messageConverters) {
+            for (const converter of _.sortBy(
+              messageConverters,
+              (entry) => entry.extensionNamespace ?? "unknown",
+            )) {
               if (converter.fromSchemaName === topic.schemaName) {
+                conversionOutputs.push({
+                  converterId: getConverterId(converter),
+                  schemaName: converter.toSchemaName,
+                  displayName:
+                    converter.displayName ??
+                    [converter.extensionName, converter.id ?? converter.toSchemaName]
+                      .filter(Boolean)
+                      .join(" / "),
+                  defaultConfig:
+                    input.panelType == undefined
+                      ? undefined
+                      : converter.panelSettings?.[input.panelType]?.defaultConfig,
+                });
                 if (!convertibleTo.includes(converter.toSchemaName)) {
                   convertibleTo.push(converter.toSchemaName);
                 }
               }
             }
 
+            if (conversionOutputs.length > 0) {
+              newTopic.conversionOutputs = conversionOutputs;
+            }
             if (convertibleTo.length > 0) {
               newTopic.convertibleTo = convertibleTo;
             }
@@ -242,21 +289,24 @@ function initRenderStateBuilder(): BuildRenderStateFn {
         // Unconverted messages are only processed on a new frame.
         const postProcessedFrame: MessageEvent[] = [];
         for (const messageEvent of currentFrame) {
-          if (unconvertedSubscriptionTopics.has(messageEvent.topic)) {
+          if (wantsOriginalMessage(messageEvent, originalSubscriptions)) {
             postProcessedFrame.push(messageEvent);
           }
 
-          const schemaName = topicToSchemaNameMap[messageEvent.topic];
+          const schemaName = messageEvent.schemaName;
           if (schemaName) {
             convertMessage(
               { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
               topicSchemaConverters,
               postProcessedFrame,
               { ...globalVariables } as Readonly<GlobalVariables>,
-              { emitAlert },
+              { emitAlert, config, panelType: input.panelType, outputConfigCache },
             );
           }
-          lastMessageByTopic.set(messageEvent.topic, messageEvent);
+          lastMessageByTopic.set(
+            JSON.stringify([messageEvent.topic, messageChannelId(messageEvent)])!,
+            messageEvent,
+          );
         }
         renderState.currentFrame = postProcessedFrame;
         shouldRender.value = true;
@@ -265,32 +315,32 @@ function initRenderStateBuilder(): BuildRenderStateFn {
         // only the new conversions on our most recent message on each topic.
         const postProcessedFrame: MessageEvent[] = [];
         for (const messageEvent of lastMessageByTopic.values()) {
-          const schemaName = topicToSchemaNameMap[messageEvent.topic];
+          const schemaName = messageEvent.schemaName;
           if (schemaName) {
             convertMessage(
               { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
               newConverters,
               postProcessedFrame,
               { ...globalVariables } as Readonly<GlobalVariables>,
-              { emitAlert },
+              { emitAlert, config, panelType: input.panelType, outputConfigCache },
             );
           }
         }
         renderState.currentFrame = postProcessedFrame;
         shouldRender.value = true;
-      } else if (variablesChanged) {
+      } else if (variablesChanged || configChanged) {
         // If we don't have a new frame but our variables have changed, run
         // all conversions on our most recent message on each topic.
         const postProcessedFrame: MessageEvent[] = [];
         for (const messageEvent of lastMessageByTopic.values()) {
-          const schemaName = topicToSchemaNameMap[messageEvent.topic];
+          const schemaName = messageEvent.schemaName;
           if (schemaName) {
             convertMessage(
               { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
               topicSchemaConverters,
               postProcessedFrame,
               { ...globalVariables } as Readonly<GlobalVariables>,
-              { emitAlert },
+              { emitAlert, config, panelType: input.panelType, outputConfigCache },
             );
           }
         }
@@ -309,10 +359,24 @@ function initRenderStateBuilder(): BuildRenderStateFn {
     if (watchedFields.has("allFrames")) {
       // Rebuild allFrames if we have new blocks or if our conversions have changed.
       const newBlocks = playerState?.progress.messageCache?.blocks;
-      if ((newBlocks != undefined && prevBlocks !== newBlocks) || conversionsChanged) {
+      if (
+        (newBlocks != undefined && prevBlocks !== newBlocks) ||
+        conversionsChanged ||
+        configChanged
+      ) {
         shouldRender.value = true;
         const blocksToProcess = newBlocks ?? prevBlocks ?? [];
         const frames: MessageEvent[] = (renderState.allFrames = []);
+        const preloadConversions = collateResolvedSubscriptions(
+          collatedConversions.resolvedSubscriptions.filter(
+            ({ subscription, input: selection }) =>
+              subscription.preload === true ||
+              (selection.kind === "topic" &&
+                subscriptions.some(
+                  (other) => other.topic === subscription.topic && other.preload === true,
+                )),
+          ),
+        );
         // only populate allFrames with topics that the panel wants to preload
         const topicsToPreloadForPanel = Array.from(
           new Set<string>(
@@ -332,23 +396,22 @@ function initRenderStateBuilder(): BuildRenderStateFn {
             (a, b) => compare(a.receiveTime, b.receiveTime),
             (messageEvent) => {
               // Message blocks may contain topics that we are not subscribed to so we
-              // need to filter those out. We use unconvertedSubscriptionTopics to
-              // determine if we should include the message event. Clients expect
-              // allFrames to be a complete set of messages for all subscribed topics so
+              // need to filter those out using the panel's native channel subscriptions.
+              // Clients expect allFrames to contain the complete subscribed history, so
               // we include all unconverted and converted messages, unlike in
               // currentFrame.
-              if (unconvertedSubscriptionTopics.has(messageEvent.topic)) {
+              if (wantsOriginalMessage(messageEvent, preloadConversions.originalSubscriptions)) {
                 frames.push(messageEvent);
               }
 
-              const schemaName = topicToSchemaNameMap[messageEvent.topic];
+              const schemaName = messageEvent.schemaName;
               if (schemaName) {
                 convertMessage(
                   { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
-                  topicSchemaConverters,
+                  preloadConversions.topicSchemaConverters,
                   frames,
                   undefined,
-                  { emitAlert },
+                  { emitAlert, config, panelType: input.panelType, outputConfigCache },
                 );
               }
             },
@@ -397,20 +460,19 @@ function initRenderStateBuilder(): BuildRenderStateFn {
       updateRenderStateField("appSettings", appSettings, renderState.appSettings, shouldRender);
     }
 
-    if (forceConversion.size > 0) {
+    if (forceConversion.size > 0 && !configChanged && !variablesChanged && !conversionsChanged) {
       const postProcessedFrame: MessageEvent[] = [];
 
-      for (const topic of forceConversion) {
-        const messageEvent = lastMessageByTopic.get(topic);
-
-        if (messageEvent == undefined) {
+      for (const messageEvent of lastMessageByTopic.values()) {
+        if (!forceConversion.has(messageEvent.topic)) {
           continue;
         }
-
         convertMessage(
-          { ...messageEvent, topicConfig: configTopics[topic] },
+          { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
           topicSchemaConverters,
           postProcessedFrame,
+          { ...globalVariables } as Readonly<GlobalVariables>,
+          { emitAlert, config, panelType: input.panelType, outputConfigCache },
         );
       }
 
@@ -423,6 +485,7 @@ function initRenderStateBuilder(): BuildRenderStateFn {
     prevMessageConverters = messageConverters;
     prevCollatedConversions = collatedConversions;
     prevVariables = globalVariables;
+    prevConfig = config;
 
     if (!shouldRender.value) {
       return undefined;

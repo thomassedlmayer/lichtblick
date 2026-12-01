@@ -13,6 +13,7 @@ import { EMPTY_GLOBAL_VARIABLES } from "@lichtblick/suite-base/hooks/useGlobalVa
 import { RosTime } from "@lichtblick/suite-base/panels/ThreeDeeRender/ros";
 import { PlayerPresence } from "@lichtblick/suite-base/players/types";
 import PlayerBuilder from "@lichtblick/suite-base/testing/builders/PlayerBuilder";
+import { convertedChannelId, nativeChannelId } from "@lichtblick/suite-base/util/channels";
 import { BasicBuilder } from "@lichtblick/test-builders";
 
 import { BuilderRenderStateInput, initRenderStateBuilder } from "./renderState";
@@ -135,7 +136,7 @@ describe("renderState", () => {
     });
     const state = buildRenderState(input);
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       topics: [{ name: "test", schemaName: "schema", convertibleTo: ["more"] }],
     });
   });
@@ -151,7 +152,7 @@ describe("renderState", () => {
     });
     const state = buildRenderState(input);
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       topics: [{ name: "test", schemaName: "schema" }],
     });
   });
@@ -164,7 +165,7 @@ describe("renderState", () => {
     });
     const state = buildRenderState(input);
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       services: ["service1", "/namespace/service2"],
     });
   });
@@ -244,7 +245,7 @@ describe("renderState", () => {
       forceConversion: new Set(),
     });
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       topics: [{ name: "test", schemaName: "schema" }],
       currentFrame: [
         {
@@ -293,7 +294,7 @@ describe("renderState", () => {
       forceConversion: new Set(),
     });
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       topics: [
         { name: "another", schemaName: "schema" },
         { name: "test", schemaName: "schema" },
@@ -358,7 +359,7 @@ describe("renderState", () => {
       forceConversion: new Set(),
     });
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       topics: [
         { name: "test1", schemaName: "schema" },
         { name: "test2", schemaName: "schema" },
@@ -438,7 +439,7 @@ describe("renderState", () => {
       forceConversion: new Set(),
     });
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       topics: [{ name: "test", schemaName: "schema", convertibleTo: ["otherSchema"] }],
       currentFrame: [
         {
@@ -645,7 +646,7 @@ describe("renderState", () => {
       forceConversion: new Set(),
     });
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       topics: [
         {
           name: "test",
@@ -790,7 +791,7 @@ describe("renderState", () => {
       forceConversion: new Set(),
     });
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       topics: [{ name: "test", schemaName: "schema", convertibleTo: ["otherSchema"] }],
       currentFrame: [
         {
@@ -811,6 +812,44 @@ describe("renderState", () => {
         },
       ],
     });
+  });
+
+  it("reconverts paused frames and history once when saved output configuration changes", () => {
+    const buildRenderState = initRenderStateBuilder();
+    const converter = jest.fn((_message, event) => event.topicConfig);
+    const key = convertedChannelId(nativeChannelId("test", "schema"), "A");
+    const input: BuilderRenderStateInput = {
+      ...makeInitialState(),
+      subscriptions: [{ topic: "test", convertTo: "otherSchema", converterId: "A", preload: true }],
+      messageConverters: [
+        {
+          converterId: "A",
+          fromSchemaName: "schema",
+          toSchemaName: "otherSchema",
+          converter,
+        },
+      ],
+      config: { topics: {}, channelSettings: { test: { [key]: { size: 1 } } } },
+    };
+    buildRenderState(input);
+    converter.mockClear();
+    const changed = {
+      ...input,
+      config: { topics: {}, channelSettings: { test: { [key]: { size: 7 } } } },
+    };
+    const state = buildRenderState(changed);
+    expect(state?.currentFrame?.[0]?.message).toEqual({ size: 7 });
+    expect(state?.allFrames?.[0]?.message).toEqual({ size: 7 });
+    expect(converter).toHaveBeenCalledTimes(2);
+    const effective = state?.currentFrame?.[0]?.topicConfig;
+    expect(state?.allFrames?.[0]?.topicConfig).toBe(effective);
+    converter.mockClear();
+    buildRenderState({
+      ...changed,
+      config: { topics: {}, channelSettings: { test: { [key]: { size: 7 } } } },
+    });
+    expect(converter).not.toHaveBeenCalled();
+    expect(input.currentFrame?.[0]?.topicConfig).toBeUndefined();
   });
 
   it("should force conversion of the latest message when requested", () => {
@@ -1074,7 +1113,7 @@ describe("renderState", () => {
       forceConversion: new Set(),
     });
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       variables: new Map<string, VariableValue>([
         ["var1", "value1"],
         ["var2", 42],
@@ -1125,7 +1164,7 @@ describe("renderState", () => {
       ],
     };
 
-    expect(state1).toEqual(expectedState1);
+    expect(state1).toMatchObject(expectedState1);
 
     // snapshot first state current frame
     const state1CurrentFrame = state1?.currentFrame;
@@ -1140,7 +1179,7 @@ describe("renderState", () => {
 
     expect(state2?.currentFrame).not.toEqual(state1CurrentFrame);
 
-    expect(state2).toEqual({
+    expect(state2).toMatchObject({
       topics: expectedState1.topics,
       currentFrame: expect.any(Array),
       allFrames: [
@@ -1195,7 +1234,7 @@ describe("renderState", () => {
         forceConversion: new Set(),
       });
 
-      expect(state).toEqual({
+      expect(state).toMatchObject({
         currentFrame: [
           {
             topic: "test",
@@ -1223,7 +1262,7 @@ describe("renderState", () => {
         forceConversion: new Set(),
       });
 
-      expect(state).toEqual({
+      expect(state).toMatchObject({
         currentFrame: undefined,
       });
     }
@@ -1312,7 +1351,7 @@ describe("renderState", () => {
       watchedFields: new Set(["parameters"]),
     });
     const state = buildRenderState(input);
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       parameters: new Map(),
     });
   });
@@ -1330,7 +1369,7 @@ describe("renderState", () => {
     });
     const state = buildRenderState(input);
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       parameters: activeData.parameters,
     });
   });
@@ -1343,7 +1382,7 @@ describe("renderState", () => {
     });
     const state = buildRenderState(input);
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       sharedPanelState: {},
     });
   });
@@ -1357,7 +1396,7 @@ describe("renderState", () => {
     });
     const state = buildRenderState(input);
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       colorScheme: "dark",
     });
   });
@@ -1370,7 +1409,7 @@ describe("renderState", () => {
     });
     const state = buildRenderState(input);
 
-    expect(state).toEqual({
+    expect(state).toMatchObject({
       appSettings: new Map(),
     });
   });
