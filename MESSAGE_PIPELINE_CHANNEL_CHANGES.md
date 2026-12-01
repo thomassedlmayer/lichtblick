@@ -1,12 +1,26 @@
 # Message pipeline: changes from `main`
 
-This document describes the complete message-pipeline changes relative to local
-`main`, including the current uncommitted implementation. It covers native and
+This document describes the message-pipeline changes relative to local
+`main`, reviewed at `5a519a09e` on 2026-12-01. It covers native and
 virtual channel discovery, independent converter outputs and settings, stream
 selection, playback, historical reads, rendering, saved configuration and inspection UI.
 
 All comparisons describe `main` versus the resulting implementation. Interface
 excerpts omit unchanged members.
+
+## Comparison scope
+
+Local `main` is now `a6c0f86d7` (v1.31.0), updated from the fetched fork's
+`main`. It is an ancestor of branch HEAD `5a519a09e`. This document compares
+those commits: 158 changed files, 8,818 insertions, 1,652 deletions and 15 commits.
+Counts exclude the uncommitted review deliverables. The earlier 387-file
+comparison used an outdated local `main` and is superseded.
+
+Bounded range arguments (`start`/`end`) and the single-argument
+`IRenderer.handleSeek(oldTimeNs)` already exist on this baseline. Neither changes
+in the channel branch, so neither is listed as an interface change below.
+See [the branch review](MESSAGE_PIPELINE_CHANNEL_REVIEW.md) for necessity,
+scope-reduction recommendations and reproduced compatibility findings.
 
 ## Architectural summary
 
@@ -196,6 +210,9 @@ export type SubscribeMessageRangeArgs = {
 };
 ```
 
+The existing `start?: Time` and `end?: Time` inclusive range arguments remain
+unchanged from `main` v1.31.0.
+
 The panel adapter resolves virtual selection to a native range read and then
 applies the selected conversion. Current-frame and range delivery use the same
 channel catalog and original-message selection rules.
@@ -339,6 +356,23 @@ updatePanelSettingsEditor: (
 The ID is assigned during registration; optionality supports legacy in-process
 fixtures.
 
+### Inspection input interfaces
+
+The shared `MessagePathInputBaseProps` gains an optional `channelSelection`
+containing the catalog, selected ID and `(path, channelId) => void` callback.
+It also gains `schemaName?: string` and `startAdornment?: React.ReactNode`.
+The shared Autocomplete adds `startAdornment?: React.ReactNode` so Raw Messages
+can embed its channel picker. Callers without these options retain the existing
+input contract; channel identity remains separate from message-path syntax.
+Schema overrides let field traversal use the selected output schema rather than
+the first schema found for the real topic. These input changes support the
+inspector; core channel delivery does not require the inline-picker presentation.
+
+`useConfigById` stops injecting schema-keyed converter defaults into topic config
+for 3D and Image panels. Their renderer resolves the exact output's defaults
+instead. The hook's return signature is unchanged; this behavior avoids applying
+one converter's defaults to sibling outputs.
+
 ## Rendering and saved settings
 
 Sources: [IRenderer.ts](packages/suite-base/src/panels/ThreeDeeRender/IRenderer.ts),
@@ -396,6 +430,7 @@ getStreamTopicName(channelId: string): string;
 resolveStreamSelection(selection: string | undefined, schemas: ReadonlySet<string>): string | undefined;
 getStreamLabel(channelId: string): string;
 getStreamSettingsPath(channelId: string): string[];
+streamSettingsEntry(channelId: string, node: SettingsTreeEntry["node"]): SettingsTreeEntry;
 parseStreamSettingsPath(path: readonly string[]): {
   channelId: string | undefined; topicName: string; fields: string[];
 };
@@ -410,7 +445,6 @@ Existing members map to the resulting interface as follows:
 | `topics` | Retained | `topics` continues to expose the advertised topic metadata. |
 | `topicsByName` | Removed | `renderStreams` exposes stream descriptors. `Renderer` indexes them internally by channel ID; `getRenderStreamId(event)` resolves an event's stream identity. There is no public replacement map keyed by topic name. |
 | `setTopics(topics)` | Extended | `setTopics(topics, channels?)` also accepts the advertised channel catalog. |
-| `handleSeek(oldTimeNs, allFrames?)` | Simplified | `handleSeek(oldTimeNs)` retains seek handling. The optional `allFrames` argument is removed without a replacement argument. |
 
 Other existing `IRenderer` members retain their signatures. The added stream
 helpers replace direct access patterns used by renderables on `main`, rather
@@ -504,6 +538,10 @@ and converter badge. Handlers receive actions at those paths and use
 `SettingsManager` registers the supplied paths directly and dispatches actions
 without changing their discriminators or paths.
 
+Its added `setGroup(path, node)` updates a grouping node while retaining the
+children registered by scene extensions. It supports the existing settings tree;
+it does not introduce a second tree or an alternative action-dispatch lifecycle.
+
 Explicit topic group nodes expose aggregate visibility and fan out group toggles
 to their output nodes. Errors are registered at the same paths as their controls.
 When catalog changes move a lone native node into or out of a group, retained
@@ -574,9 +612,58 @@ remain the same as on `main`.
   topic-level cache completeness cannot establish per-channel coverage.
 - Raw Messages exposes channel-aware selection, including independent comparison
   selections. Other panels still need channel-aware pickers.
+- Legacy Raw Messages selections without a channel ID currently stop reading when
+  the catalog has multiple entries for the topic. This includes one native
+  channel plus an available converter; it is not limited to multiple native
+  producers. Reopening an existing layout can therefore require manual selection.
+- The legacy same-schema conversion shortcut is still topic-wide: if any native
+  input already matches `convertTo`, other native schemas can be delivered
+  unconverted as well. Exact virtual-channel requests avoid this shortcut.
+- Topic-only `getMessageAtTime` currently returns the first matching backfill
+  result. Because MCAP backfill sorts its per-channel results in ascending time,
+  this can return an older channel's result instead of the latest topic message.
+  The public extension method still accepts only topic and time; only the
+  internal pipeline method accepts an optional native channel ID.
+- Legacy ROS bag discovery still collapses connections by topic. The new logical
+  decoder key cannot recover a second, undiscovered schema on that topic:
+  messages with that schema have no initialized decoder and are reported as
+  deserialization failures. Channel-aware MCAP support does not migrate ROS bag
+  discovery or provide independent identities for ID-free same-schema producers.
 - This is an incremental extension of the topic-based pipeline. Topic-keyed
   structures and legacy schema lookup paths still exist; the implementation does
   not replace every topic-based interface with a channel-based one.
+
+## Seek performance implications
+
+These differences from `main` v1.31.0 can increase the cost of repeatedly seeking
+while dragging the timeline. They are code-level indications, not measured
+explanations of the observed slowdown; the playback controls themselves are
+unchanged in this branch.
+
+- **Backfill cache bypass:** `CachingIterableSource.getBackfillMessages()` now
+  delegates directly to the source if any discovered topic has a channel ID, or
+  a request specifies channel IDs. Since MCAP discovery assigns channel IDs to
+  every native channel, this also bypasses the cache for recordings with one
+  channel per topic. Repeated seeks within loaded ranges can redo source reads
+  and decoding. The bypass preserves correctness until cache coverage is tracked
+  per channel; removing it alone would not preserve that guarantee.
+- **Combined-recording reads:** when channel namespaces are present,
+  `MultiIterableSource.getBackfillMessages()` now awaits every relevant source
+  sequentially. Relevant sources include every recording that starts at or before
+  the target time. On `main`, it searches newest-first and stops once every
+  requested topic has a result. Independent channel coverage prevents reusing
+  that topic-only stopping rule unchanged.
+- **Longer reverse scans:** indexed MCAP backfill now continues until every
+  selected native channel has a result, instead of stopping at the first result
+  for the topic. A sparse channel, or one with no message before the seek target,
+  can require scanning much further backward. The indexed backfill loop does not
+  check the supplied abort signal, so superseded seeks can continue doing work.
+  Missing cancellation checks already exist on `main`; their interaction with
+  the new cache bypass and longer scans is the branch-related concern.
+
+Sources: [backfill cache](packages/suite-base/src/players/IterablePlayer/CachingIterableSource.ts),
+[combined sources](packages/suite-base/src/players/IterablePlayer/shared/MultiIterableSource.ts),
+and [indexed MCAP backfill](packages/suite-base/src/players/IterablePlayer/Mcap/McapIndexedIterableSource.ts).
 
 ## Relevant verification coverage
 
@@ -601,3 +688,14 @@ Useful entry points:
 - [Pipeline store](packages/suite-base/src/components/MessagePipeline/store.test.ts)
 
 These references describe test coverage present in source, not a test pass result.
+
+Review and reevaluation validation on 2026-12-01: 315 existing tests passed across 16 targeted
+suites, covering resolution, adapter access/settings, renderer persistence,
+pipeline dispatch, range delivery, MCAP access, seeking and Raw Messages, plus
+adapter-host, conversion-processing, settings-tree and 3D/Image host integration.
+Three temporary compatibility probes reproduced the Raw Messages, topic-only
+point-in-time and mixed-schema conversion findings above; all three failed their
+expected compatibility assertions at the same unchanged HEAD. The temporary probe
+file was removed after the initial review; reevaluation re-inspected the affected
+conditions without rerunning the probes. Full type checking, desktop/web smoke tests and performance validation
+were not run. These results do not establish that the full branch passes CI.
