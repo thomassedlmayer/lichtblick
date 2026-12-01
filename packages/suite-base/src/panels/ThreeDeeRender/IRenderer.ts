@@ -36,7 +36,7 @@ import { Input } from "./Input";
 import { MeshUpAxis, ModelCache } from "./ModelCache";
 import { PickedRenderable } from "./Picker";
 import { SceneExtension } from "./SceneExtension";
-import { SettingsManager } from "./SettingsManager";
+import { SettingsManager, SettingsTreeEntry } from "./SettingsManager";
 import { SharedGeometry } from "./SharedGeometry";
 import { CameraState } from "./camera";
 import { DetailLevel } from "./lod";
@@ -262,7 +262,9 @@ export interface IRenderer extends EventEmitter<RendererEvents> {
   getStreamTopic(key: string): string;
   resolveTopicOutput(key: string | undefined, schemas: ReadonlySet<string>): string | undefined;
   getTopicLabel(key: string): string;
-  getSettingsPath(path: readonly string[]): string[];
+  getTopicSettingsPath(key: string): string[];
+  topicSettingsPathInfo(path: readonly string[]): { key: string; fields: string[] };
+  topicSettingsEntry(key: string, node: SettingsTreeEntry["node"]): SettingsTreeEntry;
   saveTopicSetting(path: readonly string[], value: unknown): void;
   setTopicSettings(draft: RendererConfig, key: string, settings: Partial<BaseSettings>): void;
 

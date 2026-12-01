@@ -400,20 +400,16 @@ function PanelExtensionAdapter(
           const [category, topicName] = path;
 
           if (category === "topics" && topicName != undefined) {
-            if (
-              path[2] != undefined &&
-              settingsTreeRef.current?.topicOutputs?.some(
-                (entry) =>
-                  entry.topic === topicName &&
-                  topicOutputKey(entry.topic, entry.output) === path[2],
-              ) === true
-            ) {
-              const descriptor = settingsTreeRef.current.topicOutputs.find(
-                (entry) =>
-                  entry.topic === topicName &&
-                  topicOutputKey(entry.topic, entry.output) === path[2],
-              );
-              if (descriptor?.output.kind !== "converted") {
+            const descriptor =
+              path[2] == undefined
+                ? undefined
+                : settingsTreeRef.current?.topicOutputs?.find(
+                    (entry) =>
+                      entry.topic === topicName &&
+                      (entry.channelId ?? topicOutputKey(entry.topic, entry.output)) === path[2],
+                  );
+            if (descriptor != undefined) {
+              if (descriptor.output.kind !== "converted") {
                 return;
               }
               const converterId = descriptor.output.converterId;
@@ -426,7 +422,8 @@ function PanelExtensionAdapter(
               const effective = resolveOutputConfig(draft, descriptor, settings.defaultConfig);
               draft.topicOutputs ??= {};
               draft.topicOutputs[topicName] ??= {};
-              draft.topicOutputs[topicName][path[2]] = effective;
+              const outputKey = topicOutputKey(descriptor.topic, descriptor.output);
+              draft.topicOutputs[topicName][outputKey] = effective;
               if (action.action === "update") {
                 if (action.payload.value == undefined) {
                   _.unset(effective, path.slice(3));
@@ -438,7 +435,7 @@ function PanelExtensionAdapter(
                 withSettingsPath(action, ["topics", topicName, ...path.slice(3)]),
                 effective,
               );
-              outputConfigHandlerRef.current?.(topicName, path[2], _.cloneDeep(effective));
+              outputConfigHandlerRef.current?.(topicName, outputKey, _.cloneDeep(effective));
               setForceConversion(new Set([topicName]));
               return;
             }

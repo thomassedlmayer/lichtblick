@@ -9,10 +9,12 @@ import * as _ from "lodash-es";
 import { Channel, Topic, TopicOutput, TopicOutputDescriptor } from "@lichtblick/suite";
 
 import { advertisedChannels } from "./channels";
-import { topicOutputKey } from "./topicOutput";
+import { outputSettingsPath, topicOutputKey } from "./topicOutput";
 
 export type RenderStream = TopicOutputDescriptor & {
   channelId: string;
+  /** Canonical runtime settings address; saved layout keys remain a separate boundary. */
+  settingsPath: readonly string[];
   /** Serialized selection alias only; never used as runtime identity. */
   legacyKey: string;
   label: string;
@@ -26,7 +28,7 @@ export function renderStreams(
   topics: readonly Topic[] | undefined,
   catalog?: readonly Channel[],
 ): RenderStream[] {
-  const outputs: RenderStream[] = [];
+  const outputs: Omit<RenderStream, "settingsPath">[] = [];
   const channels = catalog ?? advertisedChannels(topics ?? []);
   for (const topic of topics ?? []) {
     const native = channels.find(
@@ -106,5 +108,13 @@ export function renderStreams(
       });
     }
   }
-  return _.uniqBy(outputs, (output) => output.channelId);
+  const unique = _.uniqBy(outputs, (output) => output.channelId);
+  const counts = _.countBy(unique, (output) => output.topic);
+  return unique.map((output) => ({
+    ...output,
+    settingsPath:
+      output.output.kind === "original" && counts[output.topic] === 1
+        ? ["topics", output.topic]
+        : outputSettingsPath(output),
+  }));
 }

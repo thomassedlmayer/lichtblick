@@ -19,9 +19,7 @@ import {
 import { CompressedVideo } from "./ImageTypes";
 
 const mockAdd = jest.fn();
-const mockAddToTopic = jest.fn();
 const mockRemove = jest.fn();
-const mockRemoveFromTopic = jest.fn();
 
 // Mocked dependencies
 const mockRenderer: IRenderer = {
@@ -31,9 +29,7 @@ const mockRenderer: IRenderer = {
   settings: {
     errors: {
       add: mockAdd,
-      addToTopic: mockAddToTopic,
       remove: mockRemove,
-      removeFromTopic: mockRemoveFromTopic,
     },
   },
 } as unknown as IRenderer;
@@ -53,7 +49,7 @@ const mockUserData: ImageUserData = {
   messageTime: 0n,
   receiveTime: 0n,
   pose: { position: { x: 0, y: 0, z: 0 }, orientation: { x: 0, y: 0, z: 0, w: 1 } },
-  settingsPath: [],
+  settingsPath: ["topics", "/image", "opaque:output"],
 };
 
 // Simplest image format test case
@@ -218,11 +214,7 @@ describe("ImageRenderable error handling", () => {
       mockErrorKey,
       mockErrorMessage,
     );
-    expect(mockAddToTopic).toHaveBeenCalledWith(
-      mockUserData.streamId,
-      mockErrorKey,
-      mockErrorMessage,
-    );
+    expect(mockAdd).toHaveBeenCalledWith(mockUserData.settingsPath, mockErrorKey, mockErrorMessage);
   });
 
   it("should not call addError in case of renderable is disposed", () => {
@@ -236,7 +228,7 @@ describe("ImageRenderable error handling", () => {
     renderable.addError(BasicBuilder.string(), BasicBuilder.string());
 
     expect(mockAdd).not.toHaveBeenCalled();
-    expect(mockAddToTopic).not.toHaveBeenCalled();
+    expect(mockAdd).not.toHaveBeenCalled();
   });
 
   it("should call renderer error methods on removeError", () => {
@@ -247,7 +239,7 @@ describe("ImageRenderable error handling", () => {
     // @ts-expect-error removeError is protected, but ok to use on tests
     renderable.removeError("decode");
     expect(mockRemove).toHaveBeenCalledWith(["imageMode", "imageTopic"], "decode");
-    expect(mockRemoveFromTopic).toHaveBeenCalledWith(mockUserData.streamId, "decode");
+    expect(mockRemove).toHaveBeenCalledWith(mockUserData.settingsPath, "decode");
   });
 
   it("should initialize h265 decoding for a keyframe with VPS SPS PPS", async () => {

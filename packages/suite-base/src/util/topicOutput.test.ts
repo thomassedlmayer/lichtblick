@@ -32,6 +32,8 @@ describe("topic output identity and saved settings", () => {
     };
     const snapshot = JSON.stringify(config);
     expect(after.channelId).not.toBe(before.channelId);
+    expect(before.settingsPath).toEqual(["topics", "/objects", before.channelId]);
+    expect(after.settingsPath).toEqual(["topics", "/objects", after.channelId]);
     expect(after.legacyKey).toBe(before.legacyKey);
     expect(resolveOutputConfig(config, after)).toEqual({ visible: true, size: 7 });
     expect(JSON.stringify(config)).toBe(snapshot);

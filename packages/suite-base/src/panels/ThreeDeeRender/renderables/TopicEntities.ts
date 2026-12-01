@@ -92,7 +92,7 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
   public startFrame(currentTime: bigint, renderFrameId: string, fixedFrameId: string): void {
     this.visible = this.userData.settings.visible;
     if (!this.visible) {
-      this.renderer.settings.errors.clearTopic(this.userData.streamId);
+      this.renderer.settings.errors.clearPath(this.userData.settingsPath);
       return;
     }
 
@@ -125,9 +125,16 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
         const topic = this.userData.streamId;
         if (!updated) {
           const message = missingTransformMessage(renderFrameId, fixedFrameId, frameId);
-          this.renderer.settings.errors.addToTopic(topic, MISSING_TRANSFORM, message);
+          this.renderer.settings.errors.add(
+            this.renderer.getTopicSettingsPath(topic),
+            MISSING_TRANSFORM,
+            message,
+          );
         } else {
-          this.renderer.settings.errors.removeFromTopic(topic, MISSING_TRANSFORM);
+          this.renderer.settings.errors.remove(
+            this.renderer.getTopicSettingsPath(topic),
+            MISSING_TRANSFORM,
+          );
         }
       }
     }
@@ -173,8 +180,8 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
         break;
       default:
         // Unknown action
-        this.renderer.settings.errors.addToTopic(
-          this.userData.streamId,
+        this.renderer.settings.errors.add(
+          this.userData.settingsPath,
           INVALID_DELETION_TYPE,
           `Invalid deletion type ${deletion.type}`,
         );

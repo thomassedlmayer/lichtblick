@@ -43,6 +43,9 @@ interface ImageAnnotationsContext {
   topics(): readonly RenderStream[];
   topicKey?: (event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">) => string;
   topicLabel?: (key: string) => string;
+  settingsEntry?: (key: string, node: SettingsTreeEntry["node"]) => SettingsTreeEntry;
+  settingsPath?: (key: string) => string[];
+  settingsPathInfo?: (path: Path) => { key: string; fields: string[] };
   setOutputVisibility?: (key: string, options: { visible: boolean }) => void;
   config(): Immutable<ImageModeConfig>;
   updateConfig(updateHandler: (draft: ImageModeConfig) => void): void;
@@ -178,21 +181,18 @@ export class ImageAnnotations extends THREE.Object3D {
 
         // Hide any remaining errors for annotations we are able to render
         this.#context.removeSettingsError(
-          ["imageAnnotations", this.#context.topicKey?.(originalMessage) ?? originalMessage.topic],
+          this.#settingsPath(this.#context.topicKey?.(originalMessage) ?? originalMessage.topic),
           MISSING_SYNCHRONIZED_ANNOTATION,
         );
       }
     }
     for (const topic of newState.presentAnnotationTopics ?? []) {
       // Even if a full synchronized set is not found, hide errors for annotations that were present
-      this.#context.removeSettingsError(
-        ["imageAnnotations", topic],
-        MISSING_SYNCHRONIZED_ANNOTATION,
-      );
+      this.#context.removeSettingsError(this.#settingsPath(topic), MISSING_SYNCHRONIZED_ANNOTATION);
     }
     for (const topic of newState.missingAnnotationTopics ?? []) {
       this.#context.addSettingsError(
-        ["imageAnnotations", topic],
+        this.#settingsPath(topic),
         MISSING_SYNCHRONIZED_ANNOTATION,
         "Waiting for annotation message with timestamp matching image. Turn off “Sync annotations” to display annotations regardless of timestamp.",
       );
@@ -231,11 +231,15 @@ export class ImageAnnotations extends THREE.Object3D {
     }
     const { value, path } = action.payload;
     const category = path[0];
-    if (category !== "imageAnnotations") {
+    if (category !== "imageAnnotations" && category !== "topics") {
       return;
     }
-    if (path[2] === "visible" && typeof value === "boolean") {
-      const topic = path[1]! as TopicName;
+    const { key, fields } = this.#context.settingsPathInfo?.(path) ?? {
+      key: path[1]!,
+      fields: path.slice(2),
+    };
+    if (fields[0] === "visible" && typeof value === "boolean") {
+      const topic = key as TopicName;
       this.#handleTopicVisibilityChange(topic, value);
     }
     this.#context.updateSettingsTree();
@@ -259,6 +263,10 @@ export class ImageAnnotations extends THREE.Object3D {
     if (renderable) {
       renderable.visible = visible;
     }
+  }
+
+  #settingsPath(key: string): string[] {
+    return this.#context.settingsPath?.(key) ?? ["imageAnnotations", key];
   }
 
   public settingsNodes(): SettingsTreeEntry[] {
@@ -288,14 +296,17 @@ export class ImageAnnotations extends THREE.Object3D {
 
     for (const topic of annotationTopics) {
       const settings = config.annotations?.[topic.channelId];
-      entries.push({
-        path: ["imageAnnotations", topic.channelId],
-        node: {
-          label: this.#context.topicLabel?.(topic.channelId) ?? topic.channelId,
-          visible: settings?.visible ?? false,
-          handler: this.#handleSettingsAction.bind(this),
+      const node: SettingsTreeEntry["node"] = {
+        label: this.#context.topicLabel?.(topic.channelId) ?? topic.channelId,
+        visible: settings?.visible ?? false,
+        handler: this.#handleSettingsAction.bind(this),
+      };
+      entries.push(
+        this.#context.settingsEntry?.(topic.channelId, node) ?? {
+          path: this.#settingsPath(topic.channelId),
+          node,
         },
-      });
+      );
     }
     return entries;
   }

@@ -194,7 +194,10 @@ describe("PanelExtensionAdapter", () => {
     expect(initPanel).toHaveBeenCalledTimes(1);
   });
 
-  it("dispatches output settings only to their converter and synchronizes handler mutations", async () => {
+  it.each([
+    false,
+    true,
+  ])("dispatches output settings only to their converter (channel paths: %s)", async (channelPaths) => {
     const updateTree = jest.fn();
     const spy = jest
       .spyOn(PanelStateContextProvider, "usePanelSettingsTreeUpdate")
@@ -220,6 +223,7 @@ describe("PanelExtensionAdapter", () => {
       },
     }));
     const descriptors = registrations.map((entry) => ({
+      channelId: channelPaths ? `opaque:${entry.id}` : undefined,
       topic: "/objects",
       schemaName: "SceneUpdate",
       output: {
@@ -266,7 +270,7 @@ describe("PanelExtensionAdapter", () => {
       updateTree.mock.calls[0]?.[0]?.actionHandler({
         action: "update",
         payload: {
-          path: ["topics", "/objects", keyA, "size"],
+          path: ["topics", "/objects", descriptors[0]!.channelId ?? keyA, "size"],
           input: "number",
           value: 7,
         },

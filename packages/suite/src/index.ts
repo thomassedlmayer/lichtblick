@@ -156,6 +156,8 @@ export type TopicOutput =
   | { kind: "converted"; sourceSchemaName: string; converterId: string; sourceChannelId?: string };
 
 export type TopicOutputDescriptor = {
+  /** Advertised channel identity, when settings address outputs directly. */
+  channelId?: string;
   topic: string;
   schemaName: string;
   output: TopicOutput;

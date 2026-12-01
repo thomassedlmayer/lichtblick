@@ -25,7 +25,7 @@ The new implementation separates these responsibilities:
 | Native channel | One source stream, with its own identity and decoding information. |
 | Virtual channel | One converter registration applied to one native input channel. |
 | Schema | Describes message structure and selects compatible converters/render handlers. It does not uniquely identify a producer. |
-| Render stream | Advertised channel ID, real topic, schema, label and conversion metadata for renderer state. |
+| Render stream | Advertised channel ID, real topic, schema, label, canonical settings path and conversion metadata for renderer state. |
 | Output settings key | Addresses per-output overrides in saved configuration; separate from runtime channel identity. |
 | Serialized selection alias | A render stream's `legacyKey`, used to read and save Image/camera selections. |
 
@@ -160,6 +160,7 @@ export type TopicOutput =
     };
 
 export type TopicOutputDescriptor = {
+  channelId?: string;
   topic: string;
   schemaName: string;
   output: TopicOutput;
@@ -365,9 +366,10 @@ and optional source channel identity. Source channel identity is included in
 render descriptors when native channels share both topic and schema name.
 
 Output-specific settings nodes generally use paths shaped as
-`["topics", topicName, outputKey, ...]`. Persistence maps the runtime stream to
-`topicOutputs` storage, except native outputs whose `legacyKey` is the real topic
-name retain `topics` storage even when displayed in an output group. A topic with
+`["topics", topicName, channelId, ...]`. The advertised channel ID addresses the
+node; persistence maps it back to the existing serialized `topicOutputs` key.
+Editing a grouped native output creates its own override instead of changing the
+legacy topic defaults inherited by sibling outputs. A topic with
 one native stream and no converter outputs also retains the original
 `["topics", topicName, ...]` settings path.
 
@@ -388,7 +390,8 @@ getRenderStreamId(event: Pick<MessageEvent, "topic" | "schemaName" | "output" | 
 getStreamTopic(channelId: string): string;
 resolveTopicOutput(key: string | undefined, schemas: ReadonlySet<string>): string | undefined;
 getTopicLabel(key: string): string;
-getSettingsPath(path: readonly string[]): string[];
+getTopicSettingsPath(channelId: string): string[];
+topicSettingsPathInfo(path: readonly string[]): { key: string; fields: string[] };
 saveTopicSetting(path: readonly string[], value: unknown): void;
 setTopicSettings(draft: RendererConfig, key: string, settings: Partial<BaseSettings>): void;
 ```
@@ -437,8 +440,46 @@ override. Reordering catalog entries does not change settings. Reordering source
 can reassign `source:<index>:` IDs to otherwise indistinguishable streams; the
 existing layout format cannot detect that reassignment. Neither channel IDs nor
 legacy output keys guarantee persistence across recordings. No extra durable
-identity is provided. Compared with `main`, the working tree also adds settings-path
-translation and an output-specific configuration propagation bridge.
+identity is provided.
+
+### Settings tree addressing and errors
+
+On `main`, scene extensions construct settings nodes and renderable error paths
+under `["topics", realTopic]`; handlers use the topic segment to identify the
+renderable and save settings directly into `config.topics[realTopic]`.
+
+The current implementation constructs settings nodes, renderable paths and errors
+at each render stream's canonical `settingsPath`. Output groups use
+`["topics", realTopic, channelId]`, while a lone native stream retains
+`["topics", realTopic]`. `topicSettingsEntry()` supplies the path, display label
+and converter badge. Handlers receive actions at those paths and use
+`topicSettingsPathInfo()` to identify the stream and relative field path.
+`SettingsManager` registers the supplied paths directly and dispatches actions
+without changing their discriminators or paths.
+
+Explicit topic group nodes expose aggregate visibility and fan out group toggles
+to their output nodes. Errors are registered at the same paths as their controls.
+When catalog changes move a lone native node into or out of a group, retained
+renderables and errors move to that stream's new path without layout writes.
+In Image-only mode, the calibration validator matches nodes by their canonical
+paths, exempting supported image outputs while warning about visible 3D outputs.
+
+### Converter settings and configuration propagation
+
+On `main`, converter settings are merged into the real-topic node and custom
+handlers receive that topic's configuration. The current implementation instead
+resolves output descriptors to the exact converter registration and supplies
+isolated effective output settings. `TopicOutputDescriptor.channelId` is optional:
+descriptors with an ID address channel-based output nodes; descriptors without one
+address serialized output-key nodes. The panel settings adapter resolves the
+descriptor, saves the serialized output key, and adapts converter handlers to
+their existing `["topics", realTopic, ...fields]` action paths.
+
+Default handling still precedes custom handling. The added
+`unstable_setTopicOutputConfigHandler` callback propagates effective output
+settings, including custom-handler mutations, to the renderer and refreshes its
+settings nodes. Renderer `configChange` events, React panel state, and the existing
+configuration-saving lifecycle continue to synchronize the panel configuration.
 
 ## Behavior changes at each pipeline boundary
 

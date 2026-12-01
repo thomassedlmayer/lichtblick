@@ -444,24 +444,22 @@ export class FoxgloveGrid extends SceneExtension<FoxgloveGridRenderable> {
         handler,
       };
 
-      entries.push({
-        path: ["topics", topic.channelId],
-        node,
-      });
+      entries.push(this.renderer.topicSettingsEntry(topic.channelId, node));
     }
     return entries;
   }
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    if (action.action !== "update" || path.length !== 3) {
+    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
+    if (action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = path[1]!;
+    const topicName = topicKey;
     const renderable = this.renderables.get(topicName);
     if (renderable) {
       const settings = this.renderer.getTopicSettings()[topicName];
@@ -469,11 +467,7 @@ export class FoxgloveGrid extends SceneExtension<FoxgloveGridRenderable> {
 
       renderable.updateMaterial(renderable.userData.settings);
       renderable.updateUniforms(renderable.userData.foxgloveGrid, renderable.userData.settings);
-      if (
-        action.payload.path[2] === "colorMode" ||
-        action.payload.path[2] === "colorField" ||
-        action.payload.path[2] === "flatColor"
-      ) {
+      if (fields[0] === "colorMode" || fields[0] === "colorField" || fields[0] === "flatColor") {
         // needs to recalculate texture when colorMode or colorField changes
         // technically it doesn't if it's going between gradient and colorMap, but since it's an infrequent user-action it's not a big hit
         renderable.updateTexture(renderable.userData.foxgloveGrid, renderable.userData.settings);
@@ -545,7 +539,7 @@ export class FoxgloveGrid extends SceneExtension<FoxgloveGridRenderable> {
         messageTime: toNanoSec(foxgloveGrid.timestamp),
         frameId: this.renderer.normalizeFrameId(foxgloveGrid.frame_id),
         pose: foxgloveGrid.pose,
-        settingsPath: this.renderer.getSettingsPath(["topics", topic]),
+        settingsPath: this.renderer.getTopicSettingsPath(topic),
         settings,
         streamId: topic,
         foxgloveGrid,
@@ -652,7 +646,11 @@ function createGridGeometry(): THREE.PlaneGeometry {
 }
 
 function invalidFoxgloveGridError(renderer: IRenderer, topic: string, message: string): void {
-  renderer.settings.errors.addToTopic(topic, INVALID_LICHTBLICK_GRID, message);
+  renderer.settings.errors.add(
+    renderer.getTopicSettingsPath(topic),
+    INVALID_LICHTBLICK_GRID,
+    message,
+  );
 }
 
 function createTexture(foxgloveGrid: Grid, settings: GridColorModeSettings): THREE.DataTexture {

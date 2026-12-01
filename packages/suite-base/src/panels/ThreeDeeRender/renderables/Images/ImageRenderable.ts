@@ -915,12 +915,12 @@ export class ImageRenderable extends Renderable<ImageUserData> {
     }
     // must account for if the renderable is part of `ImageMode` or `Images` scene extension
     this.renderer.settings.errors.add(IMAGE_TOPIC_PATH, key, message);
-    this.renderer.settings.errors.addToTopic(this.userData.streamId, key, message);
+    this.renderer.settings.errors.add(this.userData.settingsPath, key, message);
   }
 
   protected removeError(key: string): void {
     this.renderer.settings.errors.remove(IMAGE_TOPIC_PATH, key);
-    this.renderer.settings.errors.removeFromTopic(this.userData.streamId, key);
+    this.renderer.settings.errors.remove(this.userData.settingsPath, key);
   }
 }
 

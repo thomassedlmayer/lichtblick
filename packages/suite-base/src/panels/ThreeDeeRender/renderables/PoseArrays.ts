@@ -224,30 +224,30 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
         fields["gradient"] = fieldGradient(t("threeDee:gradient"), gradient);
       }
 
-      entries.push({
-        path: ["topics", topic.channelId],
-        node: {
+      entries.push(
+        this.renderer.topicSettingsEntry(topic.channelId, {
           label: this.renderer.getTopicLabel(topic.channelId),
           icon: topicIsConvertibleToSchema(topic, NAV_PATH_DATATYPES) ? "Timeline" : "Flag",
           fields,
           visible: config.visible ?? DEFAULT_SETTINGS.visible,
           handler,
-        },
-      });
+        }),
+      );
     }
     return entries;
   }
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    if (action.action !== "update" || path.length !== 3) {
+    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
+    if (action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = path[1]!;
+    const topicName = topicKey;
     const renderable = this.renderables.get(topicName);
     if (renderable) {
       const settings = this.renderer.getTopicSettings()[topicName];
@@ -325,7 +325,7 @@ export class PoseArrays extends SceneExtension<PoseArrayRenderable> {
         messageTime: toNanoSec(poseArrayMessage.header.stamp),
         frameId: this.renderer.normalizeFrameId(poseArrayMessage.header.frame_id),
         pose: makePose(),
-        settingsPath: this.renderer.getSettingsPath(["topics", topic]),
+        settingsPath: this.renderer.getTopicSettingsPath(topic),
         settings,
         streamId: topic,
         poseArrayMessage,
@@ -586,8 +586,8 @@ function validateNavPath(messageEvent: PartialMessageEvent<NavPath>, renderer: I
     for (const pose of navPath.poses) {
       const curFrameId = renderer.normalizeFrameId(pose?.header?.frame_id ?? "");
       if (baseFrameId !== curFrameId) {
-        renderer.settings.errors.addToTopic(
-          topic,
+        renderer.settings.errors.add(
+          renderer.getTopicSettingsPath(topic),
           MISMATCHED_FRAME_ID,
           `Path poses must all have the same frame_id. "${baseFrameId}" != "${curFrameId}"`,
         );

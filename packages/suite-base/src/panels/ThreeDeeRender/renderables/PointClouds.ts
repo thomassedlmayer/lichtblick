@@ -407,7 +407,7 @@ export class PointCloudHistoryRenderable extends Renderable<PointCloudHistoryUse
   }
 
   #invalidError(message: string): void {
-    this.renderer.settings.errors.addToTopic(this.userData.streamId, INVALID_POINTCLOUD, message);
+    this.renderer.settings.errors.add(this.userData.settingsPath, INVALID_POINTCLOUD, message);
     const lastEntry = this.#pointsHistory.latest();
     lastEntry.renderable.geometry.resize(0);
   }
@@ -460,13 +460,13 @@ export class PointCloudHistoryRenderable extends Renderable<PointCloudHistoryUse
 
     if (data.length < pointCloud.height * pointCloud.row_step) {
       const message = `PointCloud2 data length ${data.length} is less than height ${pointCloud.height} * row_step ${pointCloud.row_step}`;
-      this.renderer.settings.errors.addToTopic(this.userData.streamId, INVALID_POINTCLOUD, message);
+      this.renderer.settings.errors.add(this.userData.settingsPath, INVALID_POINTCLOUD, message);
       // Allow this error for now since we currently ignore row_step
     }
 
     if (pointCloud.width * pointCloud.point_step > pointCloud.row_step) {
       const message = `PointCloud2 width ${pointCloud.width} * point_step ${pointCloud.point_step} is greater than row_step ${pointCloud.row_step}`;
-      this.renderer.settings.errors.addToTopic(this.userData.streamId, INVALID_POINTCLOUD, message);
+      this.renderer.settings.errors.add(this.userData.settingsPath, INVALID_POINTCLOUD, message);
       // Allow this error for now since we currently ignore row_step
     }
 
@@ -800,7 +800,7 @@ export class PointClouds extends SceneExtension<PointCloudHistoryRenderable> {
       };
       node.handler = handler;
       node.icon = "Points";
-      entries.push({ path: ["topics", topic.channelId], node });
+      entries.push(this.renderer.topicSettingsEntry(topic.channelId, node));
     }
     return entries;
   }
@@ -827,14 +827,15 @@ export class PointClouds extends SceneExtension<PointCloudHistoryRenderable> {
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    if (action.action !== "update" || path.length !== 3) {
+    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
+    if (action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = path[1]!;
+    const topicName = topicKey;
     const renderable = this.renderables.get(topicName);
     if (renderable) {
       const prevSettings = this.renderer.getTopicSettings()[topicName];
@@ -946,7 +947,7 @@ export class PointClouds extends SceneExtension<PointCloudHistoryRenderable> {
         messageTime,
         frameId: this.renderer.normalizeFrameId(frameId),
         pose: makePose(),
-        settingsPath: this.renderer.getSettingsPath(["topics", topic]),
+        settingsPath: this.renderer.getTopicSettingsPath(topic),
         settings,
         streamId: topic,
         latestPointCloud: pointCloud,

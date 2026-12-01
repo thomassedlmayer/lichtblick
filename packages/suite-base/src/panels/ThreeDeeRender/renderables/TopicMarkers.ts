@@ -85,8 +85,8 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
       }
       default:
         // Unknown action
-        this.renderer.settings.errors.addToTopic(
-          this.userData.streamId,
+        this.renderer.settings.errors.add(
+          this.userData.settingsPath,
           INVALID_MARKER_ACTION,
           `Invalid marker action ${marker.action}`,
         );
@@ -106,7 +106,7 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
   public startFrame(currentTime: bigint, renderFrameId: string, fixedFrameId: string): void {
     this.visible = this.userData.settings.visible;
     if (!this.visible) {
-      this.renderer.settings.errors.clearTopic(this.userData.streamId);
+      this.renderer.settings.errors.clearPath(this.userData.settingsPath);
       return;
     }
 
@@ -144,9 +144,16 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
         const topic = renderable.userData.streamId;
         if (!updated) {
           const message = missingTransformMessage(renderFrameId, fixedFrameId, frameId);
-          this.renderer.settings.errors.addToTopic(topic, MISSING_TRANSFORM, message);
+          this.renderer.settings.errors.add(
+            this.renderer.getTopicSettingsPath(topic),
+            MISSING_TRANSFORM,
+            message,
+          );
         } else {
-          this.renderer.settings.errors.removeFromTopic(topic, MISSING_TRANSFORM);
+          this.renderer.settings.errors.remove(
+            this.renderer.getTopicSettingsPath(topic),
+            MISSING_TRANSFORM,
+          );
         }
       }
     }
@@ -230,16 +237,16 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
       case MarkerType.LINE_STRIP:
         if (marker.points.length === 0) {
           const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
-          this.renderer.settings.errors.addToTopic(
-            this.userData.streamId,
+          this.renderer.settings.errors.add(
+            this.userData.settingsPath,
             INVALID_LINE_STRIP,
             `LINE_STRIP marker ${markerId} has no points`,
           );
           return undefined;
         } else if (marker.points.length === 1) {
           const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
-          this.renderer.settings.errors.addToTopic(
-            this.userData.streamId,
+          this.renderer.settings.errors.add(
+            this.userData.settingsPath,
             INVALID_LINE_STRIP,
             `LINE_STRIP marker ${markerId} only has one point`,
           );
@@ -249,24 +256,24 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
       case MarkerType.LINE_LIST:
         if (marker.points.length === 0) {
           const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
-          this.renderer.settings.errors.addToTopic(
-            this.userData.streamId,
+          this.renderer.settings.errors.add(
+            this.userData.settingsPath,
             INVALID_LINE_LIST,
             `LINE_LIST marker ${markerId} has no points`,
           );
           return undefined;
         } else if (marker.points.length === 1) {
           const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
-          this.renderer.settings.errors.addToTopic(
-            this.userData.streamId,
+          this.renderer.settings.errors.add(
+            this.userData.settingsPath,
             INVALID_LINE_LIST,
             `LINE_LIST marker ${markerId} only has one point`,
           );
           return undefined;
         } else if (marker.points.length % 2 !== 0) {
           const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
-          this.renderer.settings.errors.addToTopic(
-            this.userData.streamId,
+          this.renderer.settings.errors.add(
+            this.userData.settingsPath,
             INVALID_LINE_LIST,
             `LINE_LIST marker ${markerId} has an odd number of points (${marker.points.length})`,
           );
@@ -278,8 +285,8 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
       case MarkerType.CUBE_LIST:
         if (marker.points.length === 0) {
           const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
-          this.renderer.settings.errors.addToTopic(
-            this.userData.streamId,
+          this.renderer.settings.errors.add(
+            this.userData.settingsPath,
             INVALID_CUBE_LIST,
             `CUBE_LIST marker ${markerId} has no points`,
           );
@@ -289,8 +296,8 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
       case MarkerType.SPHERE_LIST:
         if (marker.points.length === 0) {
           const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
-          this.renderer.settings.errors.addToTopic(
-            this.userData.streamId,
+          this.renderer.settings.errors.add(
+            this.userData.settingsPath,
             INVALID_SPHERE_LIST,
             `SPHERE_LIST marker ${markerId} has no points`,
           );
@@ -300,8 +307,8 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
       case MarkerType.POINTS:
         if (marker.points.length === 0) {
           const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
-          this.renderer.settings.errors.addToTopic(
-            this.userData.streamId,
+          this.renderer.settings.errors.add(
+            this.userData.settingsPath,
             INVALID_POINTS_LIST,
             `POINTS marker ${markerId} has no points`,
           );
@@ -330,8 +337,8 @@ export class TopicMarkers extends Renderable<MarkerTopicUserData> {
         return pool.acquire(MarkerType.TRIANGLE_LIST, this.userData.streamId, marker, receiveTime);
       default: {
         const markerId = getMarkerId(this.userData.streamId, marker.ns, marker.id);
-        this.renderer.settings.errors.addToTopic(
-          this.userData.streamId,
+        this.renderer.settings.errors.add(
+          this.userData.settingsPath,
           INVALID_MARKER_TYPE,
           `Marker ${markerId} has invalid type ${marker.type}`,
         );

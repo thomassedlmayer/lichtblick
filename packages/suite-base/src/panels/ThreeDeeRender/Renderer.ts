@@ -49,7 +49,6 @@ import { logicalOutputChannelId } from "@lichtblick/suite-base/util/channels";
 import { renderStreams, RenderStream } from "@lichtblick/suite-base/util/renderStreams";
 import {
   topicOutputKey,
-  outputSettingsPath,
   resolveOutputConfig,
   withSettingsPath,
 } from "@lichtblick/suite-base/util/topicOutput";
@@ -68,7 +67,7 @@ import {
 import { Input } from "./Input";
 import { DEFAULT_MESH_UP_AXIS, ModelCache } from "./ModelCache";
 import { PickedRenderable, Picker } from "./Picker";
-import type { Renderable } from "./Renderable";
+import { Renderable } from "./Renderable";
 import { SceneExtension } from "./SceneExtension";
 import { SceneExtensionConfig } from "./SceneExtensionConfig";
 import { ScreenOverlay } from "./ScreenOverlay";
@@ -286,34 +285,43 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     if (output == undefined) {
       return key;
     }
-    return this.getSettingsPath(["topics", key]).length === 2
+    return this.getTopicSettingsPath(key).length === 2
       ? output.topic
       : `${output.topic} - ${output.label}`;
   }
 
-  public getSettingsPath(path: readonly string[]): string[] {
-    const explicitOutput =
-      path[0] === "topics"
-        ? this.renderStreams.find(
-            (entry) =>
-              entry.topic === path[1] && topicOutputKey(entry.topic, entry.output) === path[2],
-          )
-        : undefined;
-    const output =
-      explicitOutput ??
-      (path[0] === "topics" || path[0] === "imageAnnotations"
-        ? this.renderStreams.find((entry) => entry.channelId === path[1])
-        : undefined);
-    if (output == undefined) {
-      return [...path];
+  /** Single native topics retain their established path; output groups use advertised IDs. */
+  public getTopicSettingsPath(key: string): string[] {
+    return [...(this.#streamsById.get(key)?.settingsPath ?? ["topics", key])];
+  }
+
+  /** Parse canonical paths without changing actions or their discriminators. */
+  public topicSettingsPathInfo(path: readonly string[]): { key: string; fields: string[] } {
+    const output = this.#streamsById.get(path[2] ?? "");
+    if (path[0] === "topics" && output?.settingsPath.length === 3 && output.topic === path[1]) {
+      return { key: output.channelId, fields: path.slice(3) };
     }
-    const singleNative =
-      path[0] === "topics" &&
-      output.output.kind === "original" &&
-      this.topics?.filter((entry) => entry.name === output.topic).length === 1 &&
-      this.renderStreams.filter((entry) => entry.topic === output.topic).length === 1;
-    const basePath = singleNative ? ["topics", output.topic] : outputSettingsPath(output);
-    return [...basePath, ...path.slice(explicitOutput == undefined ? 2 : 3)];
+    const single = this.renderStreams.filter((entry) => entry.topic === path[1]);
+    return {
+      key: single.length === 1 ? single[0]!.channelId : path[1]!,
+      fields: path.slice(2),
+    };
+  }
+
+  public topicSettingsEntry(key: string, node: SettingsTreeEntry["node"]): SettingsTreeEntry {
+    const output = this.#streamsById.get(key);
+    const path = this.getTopicSettingsPath(key);
+    return {
+      path,
+      node: {
+        ...node,
+        label: path.length === 2 ? (output?.topic ?? node.label) : output?.label,
+        labelBadge:
+          output?.output.kind === "converted"
+            ? { text: i18next.t("panelSettings:converted"), tooltip: output.converterLabel }
+            : undefined,
+      },
+    };
   }
 
   public setTopicSettings(
@@ -324,7 +332,10 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     const output = this.#streamsById.get(key);
     if (
       output == undefined ||
-      (output.output.kind === "original" && output.legacyKey === output.topic)
+      (output.output.kind === "original" &&
+        this.getTopicSettingsPath(key).length === 2 &&
+        draft.topicOutputs?.[output.topic]?.[topicOutputKey(output.topic, output.output)] ==
+          undefined)
     ) {
       draft.topics[output?.topic ?? key] = settings;
       return;
@@ -335,13 +346,13 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
   }
 
   public saveTopicSetting(path: readonly string[], value: unknown): void {
-    const key = path[1]!;
+    const { key, fields } = this.topicSettingsPathInfo(path);
     this.updateConfig((draft) => {
       const settings = _.cloneDeep(this.getTopicSettings()[key] ?? {});
       if (value == undefined) {
-        _.unset(settings, path.slice(2));
+        _.unset(settings, fields);
       } else {
-        _.set(settings, path.slice(2), value);
+        _.set(settings, fields, value);
       }
       this.setTopicSettings(draft, key, settings);
     });
@@ -451,90 +462,11 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
 
     this.hud = new HUDItemManager(this.#onHUDItemsChange);
 
-    this.settings = new SettingsManager(
-      baseSettingsTree(this.interfaceMode),
-      (entry) => {
-        const path = this.getSettingsPath(entry.path);
-        if (_.isEqual(path, entry.path)) {
-          return entry;
-        }
-        const handler = entry.node.handler;
-        const output = this.renderStreams.find((item) => item.channelId === entry.path[1]);
-        return {
-          path,
-          node: {
-            ...entry.node,
-            label: path.length === 2 ? entry.node.label : (output?.label ?? entry.node.label),
-            labelBadge:
-              output?.output.kind === "converted"
-                ? { text: i18next.t("panelSettings:converted"), tooltip: output.converterLabel }
-                : undefined,
-            handler:
-              handler == undefined
-                ? undefined
-                : (action) => {
-                    handler(
-                      withSettingsPath(action, [
-                        entry.path[0]!,
-                        entry.path[1]!,
-                        ...action.payload.path.slice(path.length),
-                      ]),
-                    );
-                  },
-          },
-        };
-      },
-      (tree) => {
-        const topics = tree.topics;
-        if (topics?.children == undefined) {
-          return tree;
-        }
-        return {
-          ...tree,
-          topics: {
-            ...topics,
-            children: Object.fromEntries(
-              Object.entries(topics.children).map(([topic, node]) => {
-                const outputs = Object.entries(node?.children ?? {}).filter(
-                  ([key, child]) =>
-                    child?.visible != undefined &&
-                    this.renderStreams.some(
-                      (output) =>
-                        output.topic === topic && topicOutputKey(topic, output.output) === key,
-                    ),
-                );
-                if (node == undefined || outputs.length === 0) {
-                  return [topic, node];
-                }
-                return [
-                  topic,
-                  {
-                    ...node,
-                    visible: outputs.some(([, child]) => child?.visible === true),
-                    handler: (action: SettingsTreeAction) => {
-                      if (
-                        action.action === "update" &&
-                        action.payload.path.length === 3 &&
-                        action.payload.path[2] === "visible" &&
-                        action.payload.input === "boolean"
-                      ) {
-                        for (const [key] of outputs) {
-                          this.settings.handleAction(
-                            withSettingsPath(action, ["topics", topic, key, "visible"]),
-                          );
-                        }
-                      }
-                    },
-                  },
-                ];
-              }),
-            ),
-          },
-        };
-      },
-    );
-    this.settings.errors.mapPath = (path) => this.getSettingsPath(path);
-    this.settings.on("update", () => this.emit("settingsTreeChange", this));
+    this.settings = new SettingsManager(baseSettingsTree(this.interfaceMode));
+    this.settings.on("update", () => {
+      this.#updateTopicGroups();
+      this.emit("settingsTreeChange", this);
+    });
     // Add the top-level nodes first so merging happens in the correct order.
     // Another approach would be to modify SettingsManager to allow merging parent
     // nodes in after their children
@@ -1113,10 +1045,7 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     const { path, node } = entry;
     const topicName = path[1];
     if (path[0] === "topics" && topicName != undefined) {
-      const output = this.renderStreams.find(
-        (topic) =>
-          topic.topic === topicName && topicOutputKey(topic.topic, topic.output) === path[2],
-      );
+      const output = this.renderStreams.find((stream) => _.isEqual(stream.settingsPath, path));
       if (
         output != undefined &&
         this.#imageModeExtension?.supportsImageModeSchema(output.schemaName) === true
@@ -1284,6 +1213,12 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       return;
     }
     const previousOutputs = this.renderStreams;
+    const previousPaths = new Map(
+      previousOutputs.map((output) => [
+        output.channelId,
+        this.getTopicSettingsPath(output.channelId),
+      ]),
+    );
     this.topics = topics;
     this.#channels = channels;
     this.renderStreams = renderStreams(topics, channels);
@@ -1310,6 +1245,17 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     for (const extension of this.sceneExtensions.values()) {
       for (const [key, renderable] of extension.renderables) {
         if (!removedKeys.has(key)) {
+          if (this.#streamsById.has(key)) {
+            renderable.traverse((object) => {
+              if (
+                object instanceof Renderable &&
+                object.userData.streamId === key &&
+                _.isEqual(object.userData.settingsPath, previousPaths.get(key))
+              ) {
+                object.userData.settingsPath = this.getTopicSettingsPath(key);
+              }
+            });
+          }
           continue;
         }
         renderable.traverse((object) => {
@@ -1323,8 +1269,35 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       }
     }
     for (const output of previousOutputs) {
+      const oldPath = previousPaths.get(output.channelId)!;
       if (removedKeys.has(output.channelId)) {
-        this.settings.errors.clearPath(outputSettingsPath(output));
+        this.settings.errors.clearPath(oldPath);
+      } else {
+        const path = this.getTopicSettingsPath(output.channelId);
+        if (!_.isEqual(oldPath, path)) {
+          // Catalog changes can switch a lone native node into an output group.
+          // Carry its existing errors to the newly constructed node.
+          let errors = this.settings.errors.errors.children?.get(oldPath[0]!);
+          for (const segment of oldPath.slice(1)) {
+            errors = errors?.children?.get(segment);
+          }
+          const retained: { path: readonly string[]; id: string; message: string }[] = [];
+          const collect = (node: import("./LayerErrors").NodeError, relative: string[]) => {
+            for (const [id, message] of node.errorsById ?? []) {
+              retained.push({ path: [...path, ...relative], id, message });
+            }
+            for (const [key, child] of node.children ?? []) {
+              collect(child, [...relative, key]);
+            }
+          };
+          if (errors != undefined) {
+            collect(errors, []);
+          }
+          this.settings.errors.clearPath(oldPath);
+          for (const error of retained) {
+            this.settings.errors.add(error.path, error.id, error.message);
+          }
+        }
       }
     }
 
@@ -1346,12 +1319,12 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       ) {
         continue;
       }
-      const path = this.getSettingsPath(["topics", output.channelId]);
+      const path = this.getTopicSettingsPath(output.channelId);
       const topicNode = this.settings.tree().topics?.children?.[output.topic];
       const node = path.length === 2 ? topicNode : topicNode?.children?.[path[2]!];
       if (node == undefined) {
         emptyOutputNodes.push({
-          path: ["topics", output.channelId],
+          path,
           node: {
             label: output.label,
             labelBadge:
@@ -1369,6 +1342,47 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       }
     }
     this.settings.setNodesForKey("topic-output-settings", emptyOutputNodes);
+  }
+
+  #updateTopicGroups(): void {
+    for (const topic of new Set(this.renderStreams.map((output) => output.topic))) {
+      const topicNode = this.settings.tree().topics?.children?.[topic];
+      const outputs = this.renderStreams.filter(
+        (output) =>
+          output.topic === topic &&
+          this.getTopicSettingsPath(output.channelId).length === 3 &&
+          topicNode?.children?.[output.channelId]?.visible != undefined,
+      );
+      if (outputs.length === 0) {
+        continue;
+      }
+      const path = ["topics", topic];
+      this.settings.setGroup(path, {
+        label: topic,
+        visible: outputs.some(
+          (output) =>
+            this.settings.tree().topics?.children?.[topic]?.children?.[output.channelId]
+              ?.visible === true,
+        ),
+        handler: (action) => {
+          if (
+            action.action === "update" &&
+            action.payload.path.length === 3 &&
+            action.payload.path[2] === "visible" &&
+            action.payload.input === "boolean"
+          ) {
+            for (const output of outputs) {
+              this.settings.handleAction(
+                withSettingsPath(action, [
+                  ...this.getTopicSettingsPath(output.channelId),
+                  "visible",
+                ]),
+              );
+            }
+          }
+        },
+      });
+    }
   }
 
   public setParameters(parameters: ReadonlyMap<string, ParameterValue> | undefined): void {

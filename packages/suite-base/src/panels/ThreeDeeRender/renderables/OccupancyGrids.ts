@@ -182,31 +182,31 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
         value: configWithDefaults.frameLocked,
       };
 
-      entries.push({
-        path: ["topics", topic.channelId],
-        node: {
+      entries.push(
+        this.renderer.topicSettingsEntry(topic.channelId, {
           label: this.renderer.getTopicLabel(topic.channelId),
           icon: "Cells",
           fields,
           visible: configWithDefaults.visible,
           order: topic.topic.toLocaleLowerCase(),
           handler,
-        },
-      });
+        }),
+      );
     }
     return entries;
   }
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    if (action.action !== "update" || path.length !== 3) {
+    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
+    if (action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = path[1]!;
+    const topicName = topicKey;
     const renderable = this.renderables.get(topicName);
     if (renderable) {
       const prevTransparent = occupancyGridHasTransparency(renderable.userData.settings);
@@ -255,7 +255,7 @@ export class OccupancyGrids extends SceneExtension<OccupancyGridRenderable> {
         messageTime: toNanoSec(occupancyGrid.header.stamp),
         frameId: this.renderer.normalizeFrameId(occupancyGrid.header.frame_id),
         pose: occupancyGrid.info.origin,
-        settingsPath: this.renderer.getSettingsPath(["topics", topic]),
+        settingsPath: this.renderer.getTopicSettingsPath(topic),
         settings,
         streamId: topic,
         occupancyGrid,
@@ -321,11 +321,7 @@ function invalidOccupancyGridError(
   renderable: OccupancyGridRenderable,
   message: string,
 ): void {
-  renderer.settings.errors.addToTopic(
-    renderable.userData.streamId,
-    INVALID_OCCUPANCY_GRID,
-    message,
-  );
+  renderer.settings.errors.add(renderable.userData.settingsPath, INVALID_OCCUPANCY_GRID, message);
 }
 
 function createTexture(occupancyGrid: OccupancyGrid): THREE.DataTexture {

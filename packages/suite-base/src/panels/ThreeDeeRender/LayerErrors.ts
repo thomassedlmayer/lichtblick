@@ -61,10 +61,8 @@ const log = Logger.getLogger(__filename);
 
 export class LayerErrors extends EventEmitter<LayerErrorEvents> {
   public errors = new NodeError([]);
-  public mapPath?: (path: Path) => Path;
 
-  public add(inputPath: Path, errorId: string, errorMessage: string): void {
-    const path = this.mapPath?.(inputPath) ?? inputPath;
+  public add(path: Path, errorId: string, errorMessage: string): void {
     // Get or create the node for the given path
     let node = this.errors;
     for (const segment of path) {
@@ -96,14 +94,12 @@ export class LayerErrors extends EventEmitter<LayerErrorEvents> {
     this.add(TOPIC_PATH, errorId, errorMessage);
   }
 
-  public hasError(inputPath: Path, errorId: string): boolean {
-    const path = this.mapPath?.(inputPath) ?? inputPath;
+  public hasError(path: Path, errorId: string): boolean {
     const node = this.#getNode(path);
     return node?.errorsById?.has(errorId) === true;
   }
 
-  public remove(inputPath: Path, errorId: string): void {
-    const path = this.mapPath?.(inputPath) ?? inputPath;
+  public remove(path: Path, errorId: string): void {
     const node = this.#getNode(path);
     if (node?.errorsById?.has(errorId) === true) {
       node.errorsById.delete(errorId);
@@ -132,8 +128,7 @@ export class LayerErrors extends EventEmitter<LayerErrorEvents> {
     }
   }
 
-  public clearPath(inputPath: Path): void {
-    const path = this.mapPath?.(inputPath) ?? inputPath;
+  public clearPath(path: Path): void {
     const node = this.#getNode(path);
     if (!node) {
       return;

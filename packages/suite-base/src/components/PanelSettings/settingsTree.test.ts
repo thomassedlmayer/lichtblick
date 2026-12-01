@@ -11,6 +11,7 @@ import {
 } from "@lichtblick/suite-base/context/PanelStateContext";
 import PlayerBuilder from "@lichtblick/suite-base/testing/builders/PlayerBuilder";
 import { maybeCast } from "@lichtblick/suite-base/util/maybeCast";
+import { getConverterId, topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
 import { BasicBuilder } from "@lichtblick/test-builders";
 
 jest.mock("@lichtblick/suite-base/util/maybeCast");
@@ -65,6 +66,67 @@ describe("buildSettingsTree", () => {
       settingsTreeNodes,
     };
   }
+
+  it("merges converter fields at advertised channel paths while reading serialized overrides", () => {
+    const converter = {
+      id: "A",
+      fromSchemaName: "Input",
+      toSchemaName: "Output",
+      converter: () => ({}),
+      panelSettings: {
+        myPanelType: {
+          settings: jest.fn(
+            (config: unknown): SettingsTreeNode => ({ label: (config as { label: string }).label }),
+          ),
+          handler: jest.fn(),
+        },
+      },
+    };
+    const descriptor = {
+      channelId: "opaque:output",
+      topic: "/objects",
+      schemaName: "Output",
+      output: {
+        kind: "converted" as const,
+        sourceSchemaName: "Input",
+        converterId: getConverterId(converter),
+      },
+    };
+    const config = {
+      topicOutputs: {
+        "/objects": { [topicOutputKey(descriptor.topic, descriptor.output)]: { label: "saved" } },
+      },
+    };
+    const nodes = {
+      topics: {
+        children: {
+          "/objects": {
+            children: {
+              "opaque:output": { visible: true },
+              "opaque:sibling": { label: "sibling" },
+            },
+          },
+        },
+      },
+    };
+    const result = buildSettingsTree({
+      ...setup(),
+      config,
+      panelType: "myPanelType",
+      messageConverters: [converter],
+      settingsTree: { nodes, actionHandler: jest.fn(), topicOutputs: [descriptor] },
+    });
+    expect(result?.nodes.topics?.children?.["/objects"]?.children?.["opaque:output"]?.label).toBe(
+      "saved",
+    );
+    expect(result?.nodes.topics?.children?.["/objects"]?.children?.["opaque:sibling"]?.label).toBe(
+      "sibling",
+    );
+    expect(nodes.topics.children["/objects"].children["opaque:output"]).toEqual({ visible: true });
+    expect(config.topicOutputs["/objects"]).toEqual({
+      [topicOutputKey(descriptor.topic, descriptor.output)]: { label: "saved" },
+    });
+  });
 
   beforeEach(() => {
     (console.error as jest.Mock).mockClear();

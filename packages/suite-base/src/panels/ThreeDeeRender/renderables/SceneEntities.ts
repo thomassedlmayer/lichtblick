@@ -99,7 +99,7 @@ export class FoxgloveSceneEntities extends SceneExtension<TopicEntities> {
         handler: this.handleSettingsAction,
       };
 
-      entries.push({ path: ["topics", topic.channelId], node });
+      entries.push(this.renderer.topicSettingsEntry(topic.channelId, node));
     }
     return entries;
   }
@@ -127,14 +127,15 @@ export class FoxgloveSceneEntities extends SceneExtension<TopicEntities> {
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    if (action.action !== "update" || path.length !== 3) {
+    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
+    if (action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the TopicEntities settings
-    const topicName = path[1]!;
+    const topicName = topicKey;
     const renderable = this.renderables.get(topicName);
     if (renderable) {
       const settings = this.renderer.getTopicSettings()[topicName];
@@ -175,7 +176,7 @@ export class FoxgloveSceneEntities extends SceneExtension<TopicEntities> {
         messageTime: -1n,
         frameId: "",
         pose: makePose(),
-        settingsPath: this.renderer.getSettingsPath(["topics", topic]),
+        settingsPath: this.renderer.getTopicSettingsPath(topic),
         streamId: topic,
         settings: { ...SCENE_ENTITIES_DEFAULT_SETTINGS, ...userSettings },
       });

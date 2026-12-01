@@ -6,7 +6,6 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
 import { t } from "i18next";
-import * as _ from "lodash-es";
 
 import { toNanoSec } from "@lichtblick/rostime";
 import { SettingsTreeAction } from "@lichtblick/suite";
@@ -113,7 +112,7 @@ export class Markers extends SceneExtension<TopicMarkers> {
         }
       }
 
-      entries.push({ path: ["topics", topic.channelId], node });
+      entries.push(this.renderer.topicSettingsEntry(topic.channelId, node));
     }
     return entries;
   }
@@ -132,14 +131,15 @@ export class Markers extends SceneExtension<TopicMarkers> {
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    if (action.action !== "update" || path.length !== 3) {
+    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
+    if (action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the TopicMarkers settings
-    const topicName = path[1]!;
+    const topicName = topicKey;
     const topicMarkers = this.renderables.get(topicName);
     if (topicMarkers) {
       const settings = this.renderer.getTopicSettings()[topicName];
@@ -150,23 +150,20 @@ export class Markers extends SceneExtension<TopicMarkers> {
 
   #handleSettingsActionNamespace = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    if (action.action !== "update" || path.length !== 4) {
+    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
+    if (action.action !== "update" || fields.length !== 2) {
       return;
     }
 
-    const topicName = path[1]!;
-    const namespaceKey = path[2]!;
-    const fieldName = path[3]!;
+    const topicName = topicKey;
+    const namespaceKey = fields[0]!;
+    const fieldName = fields[1]!;
     const namespace = namespaceKey.slice(3); // remove `ns:` prefix
 
-    this.renderer.updateConfig((draft) => {
-      // We build the settings tree with paths of the form
-      //   ["topics", <topic>, "ns:"<namespace>, "visible"]
-      // but the config is stored with paths of the form
-      //   ["topics", <topic>, "namespaces", <namespace>, "visible"]
-      const actualPath = ["topics", topicName, "namespaces", namespace, fieldName];
-      _.set(draft, actualPath, action.payload.value);
-    });
+    this.renderer.saveTopicSetting(
+      [...this.renderer.getTopicSettingsPath(topicName), "namespaces", namespace, fieldName],
+      action.payload.value,
+    );
 
     // Update the MarkersNamespace settings
     const renderable = this.renderables.get(topicName);
@@ -244,7 +241,7 @@ export class Markers extends SceneExtension<TopicMarkers> {
         messageTime: toNanoSec(marker.header.stamp),
         frameId: this.renderer.normalizeFrameId(marker.header.frame_id),
         pose: makePose(),
-        settingsPath: this.renderer.getSettingsPath(["topics", topic]),
+        settingsPath: this.renderer.getTopicSettingsPath(topic),
         streamId: topic,
         settings: { ...DEFAULT_SETTINGS, ...userSettings },
       });

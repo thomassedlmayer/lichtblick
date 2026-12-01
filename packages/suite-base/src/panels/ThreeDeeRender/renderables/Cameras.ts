@@ -153,30 +153,30 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
         },
       };
 
-      entries.push({
-        path: ["topics", topic.channelId],
-        node: {
+      entries.push(
+        this.renderer.topicSettingsEntry(topic.channelId, {
           icon: "Camera",
           fields,
           visible: config.visible ?? DEFAULT_SETTINGS.visible,
           handler,
           order: topic.topic.toLocaleLowerCase(),
-        },
-      });
+        }),
+      );
     }
     return entries;
   }
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    if (action.action !== "update" || path.length !== 3) {
+    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
+    if (action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = path[1]!;
+    const topicName = topicKey;
     const renderable = this.renderables.get(topicName);
     if (renderable) {
       const { cameraInfo, receiveTime, originalMessage } = renderable.userData;
@@ -214,7 +214,7 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
         messageTime,
         frameId,
         pose: makePose(),
-        settingsPath: this.renderer.getSettingsPath(["topics", topic]),
+        settingsPath: this.renderer.getTopicSettingsPath(topic),
         settings,
         streamId: topic,
         cameraInfo: undefined,
@@ -268,7 +268,11 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
           renderable.userData.cameraModel = selectCameraModel(cameraInfo, this.customCameraModels);
         } catch (errUnk) {
           const err = errUnk as Error;
-          this.renderer.settings.errors.addToTopic(topic, CAMERA_MODEL, err.message);
+          this.renderer.settings.errors.add(
+            this.renderer.getTopicSettingsPath(topic),
+            CAMERA_MODEL,
+            err.message,
+          );
           renderable.userData.cameraModel = undefined;
           if (renderable.userData.lines) {
             renderable.remove(renderable.userData.lines);
@@ -277,8 +281,8 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
           }
         }
       } else {
-        this.renderer.settings.errors.addToTopic(
-          topic,
+        this.renderer.settings.errors.add(
+          this.renderer.getTopicSettingsPath(topic),
           CAMERA_MODEL,
           `P has length ${cameraInfo.P.length}, not a 3x4 matrix`,
         );
@@ -290,7 +294,7 @@ export class Cameras extends SceneExtension<CameraInfoRenderable> {
       renderable.userData.cameraModel != undefined &&
       (!dataEqual || !settingsEqual || !renderable.userData.lines)
     ) {
-      this.renderer.settings.errors.removeFromTopic(topic, CAMERA_MODEL);
+      this.renderer.settings.errors.remove(this.renderer.getTopicSettingsPath(topic), CAMERA_MODEL);
 
       // Synthesize a LINE_LIST marker to instantiate or update a RenderableLineList
       const marker = createLineListMarker(

@@ -170,8 +170,11 @@ export class ImageMode
       messageHandler: this.messageHandler,
       topicKey: (event) => renderer.getRenderStreamId(event),
       topicLabel: (key) => renderer.getTopicLabel(key),
+      settingsEntry: (key, node) => renderer.topicSettingsEntry(key, node),
+      settingsPath: (key) => renderer.getTopicSettingsPath(key),
+      settingsPathInfo: (path) => renderer.topicSettingsPathInfo(path),
       setOutputVisibility: (key, { visible }) => {
-        renderer.saveTopicSetting(["topics", key, "visible"], visible);
+        renderer.saveTopicSetting([...renderer.getTopicSettingsPath(key), "visible"], visible);
       },
       addSettingsError(path: Path, errorId: string, errorMessage: string) {
         renderer.settings.errors.add(path, errorId, errorMessage);
@@ -601,9 +604,8 @@ export class ImageMode
 
     const imageOutputNodes: SettingsTreeEntry[] = this.renderer.renderStreams
       .filter((output) => this.supportedImageSchemas.has(output.schemaName))
-      .map((output) => ({
-        path: ["topics", output.channelId],
-        node: {
+      .map((output) =>
+        this.renderer.topicSettingsEntry(output.channelId, {
           label: output.label,
           visible: imageTopicName === output.channelId,
           fields: {},
@@ -611,8 +613,11 @@ export class ImageMode
             if (action.action !== "update") {
               return;
             }
+            const { fields: settingFields } = this.renderer.topicSettingsPathInfo(
+              action.payload.path,
+            );
             this.saveSetting(action.payload.path, action.payload.value);
-            if (action.payload.path[2] === "visible") {
+            if (settingFields[0] === "visible") {
               if (
                 action.payload.value === true ||
                 this.getImageModeSettings().imageTopic === output.channelId
@@ -633,13 +638,13 @@ export class ImageMode
                 ...action,
                 payload: {
                   ...action.payload,
-                  path: ["imageMode", ...action.payload.path.slice(2)],
+                  path: ["imageMode", ...settingFields],
                 },
               });
             }
           },
-        },
-      }));
+        }),
+      );
     return [
       {
         path: ["imageMode"],
@@ -678,7 +683,10 @@ export class ImageMode
         selectedOutput.legacyKey !== selectedOutput.topic) &&
       !["imageTopic", "calibrationTopic", "synchronize"].includes(path[1] ?? "")
     ) {
-      this.saveSetting(["topics", selectedOutput.channelId, ...path.slice(1)], value);
+      this.saveSetting(
+        [...this.renderer.getTopicSettingsPath(selectedOutput.channelId), ...path.slice(1)],
+        value,
+      );
     } else {
       const selection =
         typeof value === "string" && ["imageTopic", "calibrationTopic"].includes(path[1] ?? "")
@@ -912,7 +920,7 @@ export class ImageMode
       firstMessageTime: messageTime,
       frameId: this.renderer.normalizeFrameId(frameId),
       pose: makePose(),
-      settingsPath: IMAGE_TOPIC_PATH,
+      settingsPath: this.renderer.getTopicSettingsPath(topicName),
       streamId: topicName,
       settings: userSettings,
       cameraInfo: undefined,

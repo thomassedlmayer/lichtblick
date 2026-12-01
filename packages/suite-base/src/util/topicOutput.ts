@@ -76,7 +76,11 @@ export function messageChannelOutputKey(
 }
 
 export function outputSettingsPath(descriptor: Immutable<TopicOutputDescriptor>): string[] {
-  return ["topics", descriptor.topic, topicOutputKey(descriptor.topic, descriptor.output)];
+  return [
+    "topics",
+    descriptor.topic,
+    descriptor.channelId ?? topicOutputKey(descriptor.topic, descriptor.output),
+  ];
 }
 
 /** Always return independent mutable settings; reading never writes to the layout. */

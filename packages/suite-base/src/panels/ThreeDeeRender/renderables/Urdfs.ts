@@ -284,9 +284,8 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
           value: config.fallbackColor ?? DEFAULT_SETTINGS.fallbackColor,
         },
       };
-      entries.push({
-        path: ["topics", topic.channelId],
-        node: {
+      entries.push(
+        this.renderer.topicSettingsEntry(topic.channelId, {
           label: topic.label,
           icon: "PrecisionManufacturing",
           fields,
@@ -297,8 +296,8 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
             this.renderer.transformTree,
             this.#jointStates,
           ),
-        },
-      });
+        }),
+      );
     }
 
     // /robot_description parameter entry
@@ -318,9 +317,8 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
         },
       };
 
-      entries.push({
-        path: ["topics", PARAM_KEY],
-        node: {
+      entries.push(
+        this.renderer.topicSettingsEntry(PARAM_KEY, {
           label: PARAM_DISPLAY_NAME,
           icon: "PrecisionManufacturing",
           fields,
@@ -331,8 +329,8 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
             this.renderer.transformTree,
             this.#jointStates,
           ),
-        },
-      });
+        }),
+      );
     }
 
     // Custom layer entries
@@ -584,11 +582,13 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
 
   #handleSettingsUpdate = (action: { action: "update" } & SettingsTreeAction): void => {
     const path = action.payload.path;
+    const { key: instanceId, fields } =
+      path[0] === "topics"
+        ? this.renderer.topicSettingsPathInfo(path)
+        : { key: path[1]!, fields: path.slice(2) };
 
-    if (path.length === 5 && path[2] === "joints") {
-      // ["layers", instanceId, "joints", jointName, "manual"]
-      const instanceId = path[1]!;
-      const jointName = path[3]!;
+    if (fields.length === 3 && fields[0] === "joints") {
+      const jointName = fields[1]!;
       const transforms = this.#transformsByInstanceId.get(instanceId);
       if (!transforms) {
         return;
@@ -617,10 +617,9 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
         frame.offsetPosition = [axis.x, axis.y, axis.z];
         this.saveSetting(["transforms", frameKey, "xyzOffset"], frame.offsetPosition);
       }
-    } else if (path.length === 3) {
-      // ["layers", instanceId, field]
+    } else if (fields.length === 1) {
       this.saveSetting(path, action.payload.value);
-      const [_layers, instanceId, field] = path as [string, string, string];
+      const field = fields[0]!;
       const renderable = this.renderables.get(instanceId);
       let urdf = renderable?.userData.urdf;
 
@@ -823,7 +822,7 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
       this.renderer.getStreamTopic(instanceId) === TOPIC_NAME || instanceId === PARAM_KEY;
     const frameId = this.renderer.fixedFrameId ?? ""; // Unused
     const settingsPath = isTopicOrParam
-      ? this.renderer.getSettingsPath(["topics", instanceId])
+      ? this.renderer.getTopicSettingsPath(instanceId)
       : ["layers", instanceId];
     const sourceType = (settings as Partial<LayerSettingsCustomUrdf>).sourceType;
     const url = (settings as Partial<LayerSettingsCustomUrdf>).url;
@@ -928,7 +927,7 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
         const err = e as Error;
         log.error(`Failed to parse URDF: ${err.message}`);
         this.renderer.settings.errors.add(
-          settingsPath,
+          loadedRenderable.userData.settingsPath,
           PARSE_URDF_ERR,
           `Failed to parse URDF: ${err.message}`,
         );
@@ -1010,7 +1009,7 @@ export class Urdfs extends SceneExtension<UrdfRenderable> {
     const isTopicOrParam =
       this.renderer.getStreamTopic(instanceId) === TOPIC_NAME || instanceId === PARAM_KEY;
     const settingsPath = isTopicOrParam
-      ? this.renderer.getSettingsPath(["topics", instanceId])
+      ? this.renderer.getTopicSettingsPath(instanceId)
       : ["layers", instanceId];
     for (const { parent, child, translation, rotation } of transforms) {
       this.renderer.addTransform(parent, child, 0n, translation, rotation, settingsPath);

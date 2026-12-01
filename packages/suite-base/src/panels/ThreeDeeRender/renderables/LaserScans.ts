@@ -385,7 +385,7 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
       );
       node.handler = handler;
       node.icon = "Radar";
-      entries.push({ path: ["topics", topic.channelId], node });
+      entries.push(this.renderer.topicSettingsEntry(topic.channelId, node));
     }
     return entries;
   }
@@ -413,14 +413,15 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    if (action.action !== "update" || path.length !== 3) {
+    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
+    if (action.action !== "update" || fields.length !== 1) {
       return;
     }
 
     this.saveSetting(path, action.payload.value);
 
     // Update the renderable
-    const topicName = path[1]!;
+    const topicName = topicKey;
     const renderable = this.renderables.get(topicName);
     if (renderable) {
       const prevSettings = this.renderer.getTopicSettings()[topicName];
@@ -472,7 +473,7 @@ export class LaserScans extends SceneExtension<LaserScanHistoryRenderable> {
         messageTime,
         frameId: this.renderer.normalizeFrameId(laserScan.frame_id),
         pose: laserScan.pose,
-        settingsPath: this.renderer.getSettingsPath(["topics", topic]),
+        settingsPath: this.renderer.getTopicSettingsPath(topic),
         settings,
         streamId: topic,
         latestLaserScan: laserScan,
@@ -672,7 +673,7 @@ function invalidLaserScanError(
   renderable: LaserScanHistoryRenderable,
   message: string,
 ): void {
-  renderer.settings.errors.addToTopic(renderable.userData.streamId, INVALID_LASERSCAN, message);
+  renderer.settings.errors.add(renderable.userData.settingsPath, INVALID_LASERSCAN, message);
   renderable.invalidateLastEntry();
 }
 

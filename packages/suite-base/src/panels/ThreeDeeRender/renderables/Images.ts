@@ -243,27 +243,27 @@ export class Images extends SceneExtension<ImageRenderable> {
         color: { label: t("threeDee:color"), input: "rgba", value: config.color },
       };
 
-      entries.push({
-        path: ["topics", imageTopic],
-        node: {
+      entries.push(
+        this.renderer.topicSettingsEntry(imageTopic, {
           icon: "ImageProjection",
           fields,
           visible: config.visible ?? IMAGE_RENDERABLE_DEFAULT_SETTINGS.visible,
           order: imageTopic.toLocaleLowerCase(),
           handler,
-        },
-      });
+        }),
+      );
     }
     return entries;
   }
 
   public override handleSettingsAction = (action: SettingsTreeAction): void => {
     const path = action.payload.path;
-    if (action.action !== "update" || path.length !== 3) {
+    const { key: topicKey, fields } = this.renderer.topicSettingsPathInfo(path);
+    if (action.action !== "update" || fields.length !== 1) {
       return;
     }
 
-    const imageTopic = path[1]!;
+    const imageTopic = topicKey;
     const prevSettings = (this.renderer.getTopicSettings()[imageTopic] ??
       {}) as Partial<LayerSettingsImage>;
     const calibrationSchemas = new Set([...CAMERA_INFO_DATATYPES, ...CAMERA_CALIBRATION_DATATYPES]);
@@ -273,7 +273,7 @@ export class Images extends SceneExtension<ImageRenderable> {
     );
 
     const value =
-      path[2] === "cameraInfoTopic" && typeof action.payload.value === "string"
+      fields[0] === "cameraInfoTopic" && typeof action.payload.value === "string"
         ? (this.renderer.renderStreams.find((stream) => stream.channelId === action.payload.value)
             ?.legacyKey ?? action.payload.value)
         : action.payload.value;
@@ -312,8 +312,8 @@ export class Images extends SceneExtension<ImageRenderable> {
     // Look up the camera info for our image topic
     const cameraInfo = this.#cameraInfoByTopic.get(cameraInfoTopic);
     if (!cameraInfo) {
-      this.renderer.settings.errors.addToTopic(
-        imageTopic,
+      this.renderer.settings.errors.add(
+        this.renderer.getTopicSettingsPath(imageTopic),
         NO_CAMERA_INFO_ERR,
         `No CameraInfo received on ${this.renderer.getTopicLabel(cameraInfoTopic)}`,
       );
@@ -392,8 +392,8 @@ export class Images extends SceneExtension<ImageRenderable> {
       // With no selected camera info topic, we show a topic error and bail
       // There's no way to render without camera info
       if (newCameraInfoTopic == undefined) {
-        this.renderer.settings.errors.addToTopic(
-          imageTopic,
+        this.renderer.settings.errors.add(
+          this.renderer.getTopicSettingsPath(imageTopic),
           NO_CAMERA_INFO_ERR,
           "No CameraInfo topic found",
         );
@@ -421,8 +421,8 @@ export class Images extends SceneExtension<ImageRenderable> {
     // Look up the camera info for our renderable
     const cameraInfo = this.#cameraInfoByTopic.get(settings.cameraInfoTopic);
     if (!cameraInfo) {
-      this.renderer.settings.errors.addToTopic(
-        imageTopic,
+      this.renderer.settings.errors.add(
+        this.renderer.getTopicSettingsPath(imageTopic),
         NO_CAMERA_INFO_ERR,
         `No CameraInfo received on ${settings.cameraInfoTopic}`,
       );
@@ -455,7 +455,10 @@ export class Images extends SceneExtension<ImageRenderable> {
       ) {
         continue;
       }
-      this.renderer.settings.errors.removeFromTopic(imageTopic, NO_CAMERA_INFO_ERR);
+      this.renderer.settings.errors.remove(
+        this.renderer.getTopicSettingsPath(imageTopic),
+        NO_CAMERA_INFO_ERR,
+      );
 
       this.#recomputeCameraModel(renderable, cameraInfo);
       renderable.update();
@@ -483,10 +486,17 @@ export class Images extends SceneExtension<ImageRenderable> {
       const cameraModel = selectCameraModel(newCameraInfo, this.customCameraModels);
       renderable.setCameraModel(cameraModel);
       renderable.userData.cameraInfo = newCameraInfo;
-      this.renderer.settings.errors.removeFromTopic(imageTopic, CAMERA_MODEL);
+      this.renderer.settings.errors.remove(
+        this.renderer.getTopicSettingsPath(imageTopic),
+        CAMERA_MODEL,
+      );
     } catch (errUnk) {
       const err = errUnk as Error;
-      this.renderer.settings.errors.addToTopic(imageTopic, CAMERA_MODEL, err.message);
+      this.renderer.settings.errors.add(
+        this.renderer.getTopicSettingsPath(imageTopic),
+        CAMERA_MODEL,
+        err.message,
+      );
     }
   }
 
@@ -513,7 +523,7 @@ export class Images extends SceneExtension<ImageRenderable> {
       firstMessageTime: messageTime,
       frameId: this.renderer.normalizeFrameId(frameId),
       pose: makePose(),
-      settingsPath: this.renderer.getSettingsPath(["topics", imageTopic]),
+      settingsPath: this.renderer.getTopicSettingsPath(imageTopic),
       streamId: imageTopic,
       settings: { ...IMAGE_RENDERABLE_DEFAULT_SETTINGS, ...userSettings },
       cameraInfo: undefined,

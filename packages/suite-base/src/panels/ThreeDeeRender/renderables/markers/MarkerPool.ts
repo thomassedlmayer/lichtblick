@@ -54,7 +54,7 @@ export class MarkerPool {
     if (renderables) {
       const renderable = renderables.pop();
       if (renderable) {
-        renderable.userData.settingsPath = ["topics", topic];
+        renderable.userData.settingsPath = this.renderer.getTopicSettingsPath(topic);
         renderable.userData.settings = { visible: true, frameLocked: marker.frame_locked };
         renderable.userData.streamId = topic;
         renderable.userData.topic = this.renderer.getStreamTopic(topic);

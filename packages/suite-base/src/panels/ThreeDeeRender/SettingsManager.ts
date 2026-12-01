@@ -37,11 +37,7 @@ export class SettingsManager extends EventEmitter<SettingsManagerEvents> {
 
   #globalSettingsEntryValidators: NodeValidator[] = [];
 
-  public constructor(
-    baseTree: SettingsTreeNodes,
-    private readonly mapEntry?: (entry: SettingsTreeEntry) => SettingsTreeEntry,
-    private readonly mapTree?: (tree: SettingsTreeNodes) => SettingsTreeNodes,
-  ) {
+  public constructor(baseTree: SettingsTreeNodes) {
     super();
 
     this.#root = { children: baseTree };
@@ -50,8 +46,7 @@ export class SettingsManager extends EventEmitter<SettingsManagerEvents> {
     this.errors.on("clear", this.handleErrorUpdate);
   }
 
-  public setNodesForKey(key: string, inputNodes: SettingsTreeEntry[]): void {
-    const nodes = inputNodes.map((entry) => this.mapEntry?.(entry) ?? entry);
+  public setNodesForKey(key: string, nodes: SettingsTreeEntry[]): void {
     nodes.forEach((entry) => {
       this.#globalSettingsEntryValidators.forEach((validator) => {
         validator(entry, this.errors);
@@ -81,6 +76,19 @@ export class SettingsManager extends EventEmitter<SettingsManagerEvents> {
     this.emit("update");
   }
 
+  /** Update a grouping node while retaining the children registered by extensions. */
+  public setGroup(path: Path, node: SettingsTreeNodeWithActionHandler): void {
+    this.#root = produce(this.#root, (draft) => {
+      let current = draft;
+      for (const segment of path) {
+        current.children ??= {};
+        current.children[segment] ??= {};
+        current = current.children[segment]!;
+      }
+      Object.assign(current, node);
+    });
+  }
+
   public setLabel(path: Path, label: string): void {
     this.#root = produce(this.#root, (draft) => {
       setLabelAtPath(draft, path, label);
@@ -98,7 +106,7 @@ export class SettingsManager extends EventEmitter<SettingsManagerEvents> {
   }
 
   public tree(): SettingsTreeNodes {
-    return this.mapTree?.(this.#root.children!) ?? this.#root.children!;
+    return this.#root.children!;
   }
 
   public handleAction = (action: SettingsTreeAction): void => {
@@ -106,7 +114,7 @@ export class SettingsManager extends EventEmitter<SettingsManagerEvents> {
 
     // Walk the settings tree down to the end of the path, firing any action
     // handlers along the way
-    let curNode: SettingsTreeNodeWithActionHandler = { ...this.#root, children: this.tree() };
+    let curNode: SettingsTreeNodeWithActionHandler = this.#root;
     curNode.handler?.(action);
     for (const segment of path) {
       const nextNode: SettingsTreeNodeWithActionHandler | undefined = curNode.children?.[segment];
