@@ -13,6 +13,7 @@ import { EMPTY_GLOBAL_VARIABLES } from "@lichtblick/suite-base/hooks/useGlobalVa
 import { RosTime } from "@lichtblick/suite-base/panels/ThreeDeeRender/ros";
 import { PlayerPresence } from "@lichtblick/suite-base/players/types";
 import PlayerBuilder from "@lichtblick/suite-base/testing/builders/PlayerBuilder";
+import { topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
 import { BasicBuilder } from "@lichtblick/test-builders";
 
 import { BuilderRenderStateInput, initRenderStateBuilder } from "./renderState";
@@ -811,6 +812,48 @@ describe("renderState", () => {
         },
       ],
     });
+  });
+
+  it("reconverts paused frames and history once when saved output configuration changes", () => {
+    const buildRenderState = initRenderStateBuilder();
+    const converter = jest.fn((_message, event) => event.topicConfig);
+    const key = topicOutputKey("test", {
+      kind: "converted",
+      sourceSchemaName: "schema",
+      converterId: "A",
+    });
+    const input: BuilderRenderStateInput = {
+      ...makeInitialState(),
+      subscriptions: [{ topic: "test", convertTo: "otherSchema", converterId: "A", preload: true }],
+      messageConverters: [
+        {
+          converterId: "A",
+          fromSchemaName: "schema",
+          toSchemaName: "otherSchema",
+          converter,
+        },
+      ],
+      config: { topics: {}, topicOutputs: { test: { [key]: { size: 1 } } } },
+    };
+    buildRenderState(input);
+    converter.mockClear();
+    const changed = {
+      ...input,
+      config: { topics: {}, topicOutputs: { test: { [key]: { size: 7 } } } },
+    };
+    const state = buildRenderState(changed);
+    expect(state?.currentFrame?.[0]?.message).toEqual({ size: 7 });
+    expect(state?.allFrames?.[0]?.message).toEqual({ size: 7 });
+    expect(converter).toHaveBeenCalledTimes(2);
+    const effective = state?.currentFrame?.[0]?.topicConfig;
+    expect(state?.allFrames?.[0]?.topicConfig).toBe(effective);
+    converter.mockClear();
+    buildRenderState({
+      ...changed,
+      config: { topics: {}, topicOutputs: { test: { [key]: { size: 7 } } } },
+    });
+    expect(converter).not.toHaveBeenCalled();
+    expect(input.currentFrame?.[0]?.topicConfig).toBeUndefined();
   });
 
   it("should force conversion of the latest message when requested", () => {

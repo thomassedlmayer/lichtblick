@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { useLatest } from "react-use";
 import { DeepPartial } from "ts-essentials";
 import { useDebouncedCallback } from "use-debounce";
+import { useStore } from "zustand";
 
 import Logger from "@lichtblick/log";
 import { Time, toNanoSec, compare } from "@lichtblick/rostime";
@@ -44,7 +45,12 @@ import {
 } from "@lichtblick/suite-base/panels/ThreeDeeRender/ros";
 import ThemeProvider from "@lichtblick/suite-base/theme/ThemeProvider";
 import { renderStreams } from "@lichtblick/suite-base/util/renderStreams";
-import { resolveOutputConfig, topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
+import {
+  getConverterId,
+  resolveOutputConfig,
+  topicOutputKey,
+  withSettingsPath,
+} from "@lichtblick/suite-base/util/topicOutput";
 
 import type { IRenderer, ImageModeConfig, RendererConfig, RendererSubscription } from "./IRenderer";
 import type { Path } from "./LayerErrors";
@@ -86,6 +92,7 @@ const log = Logger.getLogger(__filename);
 export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.Element {
   const {
     context,
+    extensionCatalog,
     interfaceMode,
     testOptions,
     customSceneExtensions,
@@ -101,6 +108,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     unstable_setAlert: setPanelAlert,
   } = context;
   const analytics = useAnalytics();
+  const messageConverters = useStore(extensionCatalog, (state) => state.installedMessageConverters);
   const { classes } = useStyles();
   const { t } = useTranslation("threeDee");
 
@@ -278,6 +286,32 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
       if (renderer) {
         const initialCameraState = renderer.getCameraState();
         renderer.settings.handleAction(action);
+        // Keep converter mutations in the renderer's existing configChange/save lifecycle.
+        if (action.action !== "reorder-node") {
+          const path = action.payload.path;
+          const output = renderer.renderStreams.find(
+            (entry) => entry.topic === path[1] && entry.channelId === path[2],
+          );
+          if (path[0] === "topics" && output?.output.kind === "converted") {
+            const converterId = output.output.converterId;
+            const settings = messageConverters?.find(
+              (entry) => getConverterId(entry) === converterId,
+            )?.panelSettings?.[interfaceMode === "image" ? "Image" : "3D"];
+            if (settings != undefined) {
+              renderer.updateConfig((draft) => {
+                const effective = resolveOutputConfig(draft, output, settings.defaultConfig);
+                settings.handler(
+                  withSettingsPath(action, ["topics", output.topic, ...path.slice(3)]),
+                  effective,
+                );
+                renderer.setTopicSettings(draft, output.channelId, effective);
+              });
+              for (const extension of renderer.sceneExtensions.values()) {
+                extension.updateSettingsTree();
+              }
+            }
+          }
+        }
         const updatedCameraState = renderer.getCameraState();
         // Communicate camera changes from settings to the global state if syncing.
         if (updatedCameraState !== initialCameraState && config.scene.syncCamera === true) {
@@ -289,7 +323,14 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
         }
       }
     },
-    [config.followMode, config.scene.syncCamera, context, renderer],
+    [
+      config.followMode,
+      config.scene.syncCamera,
+      context,
+      renderer,
+      messageConverters,
+      interfaceMode,
+    ],
   );
 
   // Maintain the settings tree
@@ -363,41 +404,19 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
 
   // Rebuild the settings sidebar tree as needed
   useEffect(() => {
-    context.updatePanelSettingsEditor({
-      actionHandler,
-      enableFilter: true,
-      focusedPath: focusedSettingsPath,
-      nodes: settingsTree ?? {},
-      topicOutputs: renderer?.renderStreams.filter((output) =>
-        schemaSubscriptions.has(output.schemaName),
-      ),
-    });
+    context.updatePanelSettingsEditor(
+      {
+        actionHandler,
+        enableFilter: true,
+        focusedPath: focusedSettingsPath,
+        nodes: settingsTree ?? {},
+        topicOutputs: renderer?.renderStreams.filter((output) =>
+          schemaSubscriptions.has(output.schemaName),
+        ),
+      },
+      { handlesTopicOutputSettings: true },
+    );
   }, [actionHandler, context, focusedSettingsPath, settingsTree, renderer, schemaSubscriptions]);
-
-  useEffect(() => {
-    context.unstable_setTopicOutputConfigHandler?.((topic, key, settings) => {
-      if (renderer == undefined) {
-        return;
-      }
-      const output = renderer.renderStreams.find(
-        (entry) => entry.topic === topic && topicOutputKey(entry.topic, entry.output) === key,
-      );
-      if (output == undefined) {
-        return;
-      }
-      renderer.updateConfig((draft) => {
-        renderer.setTopicSettings(
-          draft,
-          output.channelId,
-          _.merge({}, renderer.getTopicSettings()[output.channelId], settings),
-        );
-      });
-      for (const extension of renderer.sceneExtensions.values()) {
-        extension.updateSettingsTree();
-      }
-    });
-    return () => context.unstable_setTopicOutputConfigHandler?.(undefined);
-  }, [context, renderer]);
 
   // Update the renderer's reference to `config` when it changes. Note that this does *not*
   // automatically update the settings tree.

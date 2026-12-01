@@ -22,7 +22,6 @@ import {
   PanelExtensionContext,
   ParameterValue,
   RenderState,
-  SettingsTree,
   SettingsTreeAction,
   Subscription,
   Time,
@@ -352,9 +351,6 @@ function PanelExtensionAdapter(
 
   const updatePanelSettingsTree = usePanelSettingsTreeUpdate();
 
-  const outputConfigHandlerRef = useRef<
-    ((topic: string, key: string, config: Record<string, unknown>) => void) | undefined
-  >();
   const settingsTreeRef =
     useRef<import("@lichtblick/suite").Immutable<import("@lichtblick/suite").SettingsTree>>();
   const extensionsSettings = useExtensionCatalog(getExtensionPanelSettings);
@@ -435,7 +431,6 @@ function PanelExtensionAdapter(
                 withSettingsPath(action, ["topics", topicName, ...path.slice(3)]),
                 effective,
               );
-              outputConfigHandlerRef.current?.(topicName, outputKey, _.cloneDeep(effective));
               setForceConversion(new Set([topicName]));
               return;
             }
@@ -640,17 +635,23 @@ function PanelExtensionAdapter(
         setSubscribedAppSettings(settings);
       },
 
-      unstable_setTopicOutputConfigHandler: (handler) => {
-        outputConfigHandlerRef.current = handler;
-      },
-      updatePanelSettingsEditor: (settings: SettingsTree) => {
+      updatePanelSettingsEditor: (settings, options) => {
         settingsTreeRef.current = settings;
         if (!isMounted()) {
           return;
         }
         const actionHandler: typeof settings.actionHandler = (action) => {
           settings.actionHandler(action);
-          extensionSettingsActionHandler(action);
+          const path = action.payload.path;
+          const isOutputAction = settings.topicOutputs?.some(
+            (entry) =>
+              path[0] === "topics" &&
+              entry.topic === path[1] &&
+              (entry.channelId ?? topicOutputKey(entry.topic, entry.output)) === path[2],
+          );
+          if (options?.handlesTopicOutputSettings !== true || isOutputAction !== true) {
+            extensionSettingsActionHandler(action);
+          }
         };
         updatePanelSettingsTree({ ...settings, actionHandler });
       },

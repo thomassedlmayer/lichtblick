@@ -332,11 +332,10 @@ resolvedConversions?: TopicSchemaConversions;
 config?: TopicOutputConfig;
 panelType?: string;
 
-// Added to BuiltinPanelExtensionContext (internal, not public extension API)
-unstable_setTopicOutputConfigHandler?: (
-  handler:
-    | ((topic: string, key: string, config: Record<string, unknown>) => void)
-    | undefined,
+// BuiltinPanelExtensionContext extends the settings editor internally
+updatePanelSettingsEditor: (
+  settings: SettingsTree,
+  options?: { handlesTopicOutputSettings: boolean },
 ) => void;
 ```
 
@@ -471,15 +470,23 @@ handlers receive that topic's configuration. The current implementation instead
 resolves output descriptors to the exact converter registration and supplies
 isolated effective output settings. `TopicOutputDescriptor.channelId` is optional:
 descriptors with an ID address channel-based output nodes; descriptors without one
-address serialized output-key nodes. The panel settings adapter resolves the
-descriptor, saves the serialized output key, and adapts converter handlers to
-their existing `["topics", realTopic, ...fields]` action paths.
+address serialized output-key nodes. Converter handlers retain their existing
+`["topics", realTopic, ...fields]` action paths.
 
-Default handling still precedes custom handling. The added
-`unstable_setTopicOutputConfigHandler` callback propagates effective output
-settings, including custom-handler mutations, to the renderer and refreshes its
-settings nodes. Renderer `configChange` events, React panel state, and the existing
-configuration-saving lifecycle continue to synchronize the panel configuration.
+Default handling still precedes custom handling. Built-in 3D and Image panels
+resolve the exact converter and run its handler against isolated effective output
+settings after the renderer's default settings handler. The adapter passes the
+existing extension catalog store across the panel's separate React root; the
+panel subscribes directly to converter registrations without depending on an
+inherited React provider or recreating the panel when converters change.
+They write the final
+settings through `renderer.updateConfig`, refresh the settings nodes, and use
+`configChange`, React panel state, and the existing debounced save lifecycle.
+The adapter is told that these panels handle output settings, so it does not
+apply or save the action again. Other panels retain adapter-side handling.
+There is no separate output-configuration callback. Saved configuration changes
+trigger current-frame and preloaded-history reconversion through the existing
+render-state builder; unchanged effective settings retain their cached identity.
 
 ## Behavior changes at each pipeline boundary
 

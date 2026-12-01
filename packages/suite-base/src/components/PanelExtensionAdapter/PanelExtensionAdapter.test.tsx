@@ -195,15 +195,15 @@ describe("PanelExtensionAdapter", () => {
   });
 
   it.each([
-    false,
-    true,
-  ])("dispatches output settings only to their converter (channel paths: %s)", async (channelPaths) => {
+    [false, false],
+    [true, false],
+    [true, true],
+  ])("dispatches output settings once (channel paths: %s, panel handles outputs: %s)", async (channelPaths, handlesTopicOutputSettings) => {
     const updateTree = jest.fn();
     const spy = jest
       .spyOn(PanelStateContextProvider, "usePanelSettingsTreeUpdate")
       .mockReturnValue(updateTree);
     const order: string[] = [];
-    const notify = jest.fn();
     const handlerA = jest.fn((_action: SettingsTreeAction, config: unknown) => {
       order.push("converter");
       (config as Record<string, unknown>).normalized = true;
@@ -240,12 +240,11 @@ describe("PanelExtensionAdapter", () => {
     };
     const saveConfig = jest.fn();
     const initPanel = (context: BuiltinPanelExtensionContext) => {
-      context.unstable_setTopicOutputConfigHandler?.(notify);
       context.updatePanelSettingsEditor({
         actionHandler: () => order.push("native"),
         topicOutputs: descriptors,
         nodes: {},
-      });
+      }, { handlesTopicOutputSettings });
     };
     render(
       <ThemeProvider isDark>
@@ -275,6 +274,9 @@ describe("PanelExtensionAdapter", () => {
           value: 7,
         },
       });
+      if (handlesTopicOutputSettings) {
+        return;
+      }
       const update = saveConfig.mock.calls[0]?.[0] as (
         config: typeof initialConfig,
       ) => typeof initialConfig;
@@ -287,7 +289,14 @@ describe("PanelExtensionAdapter", () => {
       expect(saved.topicOutputs["/objects"][keyB]).toEqual({ size: 2 });
       expect(saved.topics).toEqual(initialConfig.topics);
     });
-    expect(order).toEqual(["native", "converter"]);
+    expect(order).toEqual(handlesTopicOutputSettings ? ["native"] : ["native", "converter"]);
+    expect(saveConfig).toHaveBeenCalledTimes(handlesTopicOutputSettings ? 0 : 1);
+    expect(handlerA).toHaveBeenCalledTimes(handlesTopicOutputSettings ? 0 : 1);
+    expect(handlerB).not.toHaveBeenCalled();
+    if (handlesTopicOutputSettings) {
+      spy.mockRestore();
+      return;
+    }
     expect(handlerA).toHaveBeenCalledWith(
       expect.objectContaining({
         payload: expect.objectContaining({ path: ["topics", "/objects", "size"] }),
@@ -295,11 +304,6 @@ describe("PanelExtensionAdapter", () => {
       expect.anything(),
     );
     expect(handlerB).not.toHaveBeenCalled();
-    expect(notify).toHaveBeenCalledWith("/objects", keyA, {
-      size: 7,
-      color: "red",
-      normalized: true,
-    });
     spy.mockRestore();
   });
 

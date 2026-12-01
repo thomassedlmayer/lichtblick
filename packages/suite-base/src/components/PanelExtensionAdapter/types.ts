@@ -66,8 +66,10 @@ export type MessagePathDropConfig = {
  * extensions.
  */
 export type BuiltinPanelExtensionContext = {
-  unstable_setTopicOutputConfigHandler?: (
-    handler: ((topic: string, key: string, config: Record<string, unknown>) => void) | undefined,
+  /** Built-in panels can handle output edits through their own configuration lifecycle. */
+  updatePanelSettingsEditor: (
+    settings: import("@lichtblick/suite").SettingsTree,
+    options?: { handlesTopicOutputSettings: boolean },
   ) => void;
   /**
    * Fetch an asset from Studio's asset manager.
@@ -100,7 +102,7 @@ export type BuiltinPanelExtensionContext = {
    * clears the alert with the given `alertId`.
    */
   unstable_setAlert?: (alertId: string, alert: Immutable<PlayerAlert> | undefined) => void;
-} & PanelExtensionContext;
+} & Omit<PanelExtensionContext, "updatePanelSettingsEditor">;
 
 export type MessageConverterAlertHandler = (
   converter: InstalledMessageConverter,
