@@ -4,7 +4,7 @@
 import { MessageEvent, SettingsTree } from "@lichtblick/suite";
 import { buildSettingsTree } from "@lichtblick/suite-base/components/PanelSettings/settingsTree";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
-import { topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
+import { convertedChannelId, nativeChannelId } from "@lichtblick/suite-base/util/channels";
 
 import { collateTopicSchemaConversions, convertMessage } from "./messageProcessing";
 import { createMessageRangeIterator } from "./messageRangeIterator";
@@ -108,11 +108,7 @@ describe("independent converter outputs", () => {
       sortedTopics,
       converters,
     );
-    const keyA = topicOutputKey(original.topic, {
-      kind: "converted",
-      sourceSchemaName: "Objects",
-      converterId: "A",
-    });
+    const keyA = convertedChannelId(nativeChannelId(original.topic, "Objects"), "A");
     const config = {
       topics: { [original.topic]: original.topicConfig },
       topicOutputs: { [original.topic]: { [keyA]: { size: 7 } } },
@@ -137,6 +133,15 @@ describe("independent converter outputs", () => {
     expect(outputs[0]?.originalMessageEvent).toBe(original);
     expect(original.topicConfig).toEqual({ legacy: true });
     expect(onlyLastByTopicMessage([original, ...outputs, ...outputs])).toHaveLength(3);
+  });
+
+  it("samples each advertised native and converted channel independently", () => {
+    const messages = ["native-A", "native-B", "converted-A", "converted-B"].map((channelId) => ({
+      ...original,
+      channelId,
+    }));
+    const latest = messages.map((message) => ({ ...message, receiveTime: { sec: 2, nsec: 0 } }));
+    expect(onlyLastByTopicMessage([...messages, ...latest])).toEqual(latest);
   });
 
   it("does not substitute an unavailable explicit converter, including same-schema conversions", () => {
@@ -194,6 +199,7 @@ describe("independent converter outputs", () => {
   it("builds settings only from the corresponding converter registration", () => {
     const converters = [converter("A"), converter("B")];
     const descriptors = converters.map((entry) => ({
+      channelId: convertedChannelId(nativeChannelId(original.topic, "Objects"), entry.converterId!),
       topic: original.topic,
       schemaName: entry.toSchemaName,
       output: {
@@ -210,10 +216,7 @@ describe("independent converter outputs", () => {
           children: {
             [original.topic]: {
               children: Object.fromEntries(
-                descriptors.map((entry) => [
-                  topicOutputKey(entry.topic, entry.output),
-                  { fields: {} },
-                ]),
+                descriptors.map((entry) => [entry.channelId, { fields: {} }]),
               ),
             },
           },
@@ -229,16 +232,16 @@ describe("independent converter outputs", () => {
       messagePipelineState: jest.fn(),
     });
     const outputs = result?.nodes.topics?.children?.[original.topic]?.children;
+    expect(outputs?.[descriptors[0]!.channelId]?.fields?.size).toMatchObject({
+      label: "A",
+      value: 6,
+    });
+    expect(outputs?.[descriptors[1]!.channelId]?.fields?.size).toMatchObject({
+      label: "B",
+      value: 6,
+    });
     expect(
-      outputs?.[topicOutputKey(original.topic, descriptors[0]!.output)]?.fields?.size,
-    ).toMatchObject({ label: "A", value: 6 });
-    expect(
-      outputs?.[topicOutputKey(original.topic, descriptors[1]!.output)]?.fields?.size,
-    ).toMatchObject({ label: "B", value: 6 });
-    expect(
-      tree.nodes.topics?.children?.[original.topic]?.children?.[
-        topicOutputKey(original.topic, descriptors[0]!.output)
-      ]?.fields,
+      tree.nodes.topics?.children?.[original.topic]?.children?.[descriptors[0]!.channelId]?.fields,
     ).toEqual({});
   });
 });

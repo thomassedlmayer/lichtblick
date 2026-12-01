@@ -47,11 +47,7 @@ import { ICameraHandler } from "@lichtblick/suite-base/panels/ThreeDeeRender/ren
 import IAnalytics from "@lichtblick/suite-base/services/IAnalytics";
 import { logicalOutputChannelId } from "@lichtblick/suite-base/util/channels";
 import { renderStreams, RenderStream } from "@lichtblick/suite-base/util/renderStreams";
-import {
-  topicOutputKey,
-  resolveOutputConfig,
-  withSettingsPath,
-} from "@lichtblick/suite-base/util/topicOutput";
+import { resolveOutputConfig, withSettingsPath } from "@lichtblick/suite-base/util/topicOutput";
 import { palette, fontMonospace } from "@lichtblick/theme";
 import { LabelMaterial, LabelPool } from "@lichtblick/three-text";
 
@@ -267,12 +263,6 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     if (exact != undefined) {
       return schemas.has(exact.schemaName) ? exact.channelId : key;
     }
-    const aliases = this.renderStreams.filter(
-      (entry) => entry.legacyKey === key && schemas.has(entry.schemaName),
-    );
-    if (aliases.length === 1) {
-      return aliases[0]!.channelId;
-    }
     // Real-topic selections retain their established first-supported-output behavior.
     return (
       this.renderStreams.find((entry) => entry.topic === key && schemas.has(entry.schemaName))
@@ -334,15 +324,14 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       output == undefined ||
       (output.output.kind === "original" &&
         this.getTopicSettingsPath(key).length === 2 &&
-        draft.topicOutputs?.[output.topic]?.[topicOutputKey(output.topic, output.output)] ==
-          undefined)
+        draft.topicOutputs?.[output.topic]?.[output.channelId] == undefined)
     ) {
       draft.topics[output?.topic ?? key] = settings;
       return;
     }
     draft.topicOutputs ??= {};
     draft.topicOutputs[output.topic] ??= {};
-    draft.topicOutputs[output.topic]![topicOutputKey(output.topic, output.output)] = settings;
+    draft.topicOutputs[output.topic]![output.channelId] = settings;
   }
 
   public saveTopicSetting(path: readonly string[], value: unknown): void {

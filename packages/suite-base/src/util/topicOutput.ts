@@ -3,13 +3,7 @@
 
 import * as _ from "lodash-es";
 
-import {
-  Immutable,
-  MessageEvent,
-  SettingsTreeAction,
-  TopicOutputDescriptor,
-  TopicOutput,
-} from "@lichtblick/suite";
+import { Immutable, SettingsTreeAction, TopicOutputDescriptor } from "@lichtblick/suite";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
 
 export type TopicOutputConfig = {
@@ -27,16 +21,6 @@ export function getConverterId(converter: Immutable<InstalledMessageConverter>):
   );
 }
 
-export function topicOutputKey(topic: string, output: Immutable<TopicOutput>): string {
-  return JSON.stringify([
-    topic,
-    output.sourceSchemaName,
-    output.kind,
-    output.kind === "converted" ? output.converterId : "",
-    ...(output.sourceChannelId == undefined ? [] : [output.sourceChannelId]),
-  ])!;
-}
-
 /** Preserve the action discriminator when adapting output paths for legacy handlers. */
 export function withSettingsPath(
   action: SettingsTreeAction,
@@ -52,35 +36,10 @@ export function withSettingsPath(
   }
 }
 
-export function messageOutputKey(
-  event: Pick<MessageEvent, "topic" | "schemaName" | "output">,
-): string {
-  return topicOutputKey(
-    event.topic,
-    event.output ?? { kind: "original", sourceSchemaName: event.schemaName },
-  );
-}
-
-/** Preserve source channel identity when routing and sampling renderer messages. */
-export function messageChannelOutputKey(
-  event: Pick<
-    MessageEvent,
-    "topic" | "schemaName" | "output" | "channelId" | "originalMessageEvent"
-  >,
-): string {
-  const sourceChannelId = event.originalMessageEvent?.channelId ?? event.channelId;
-  return topicOutputKey(event.topic, {
-    ...(event.output ?? { kind: "original", sourceSchemaName: event.schemaName }),
-    ...(sourceChannelId == undefined ? {} : { sourceChannelId }),
-  });
-}
-
 export function outputSettingsPath(descriptor: Immutable<TopicOutputDescriptor>): string[] {
-  return [
-    "topics",
-    descriptor.topic,
-    descriptor.channelId ?? topicOutputKey(descriptor.topic, descriptor.output),
-  ];
+  return descriptor.channelId == undefined
+    ? ["topics", descriptor.topic]
+    : ["topics", descriptor.topic, descriptor.channelId];
 }
 
 /** Always return independent mutable settings; reading never writes to the layout. */
@@ -91,12 +50,9 @@ export function resolveOutputConfig(
   panelDefaults?: unknown,
 ): Record<string, unknown> {
   const override =
-    config?.topicOutputs?.[descriptor.topic]?.[
-      topicOutputKey(descriptor.topic, descriptor.output)
-    ] ??
-    config?.topicOutputs?.[descriptor.topic]?.[
-      topicOutputKey(descriptor.topic, { ...descriptor.output, sourceChannelId: undefined })
-    ];
+    descriptor.channelId == undefined
+      ? undefined
+      : config?.topicOutputs?.[descriptor.topic]?.[descriptor.channelId];
   return _.merge(
     {},
     panelDefaults,

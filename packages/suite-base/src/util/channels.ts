@@ -39,6 +39,13 @@ export function logicalOutputChannelId(
     : nativeChannelId(event.topic, event.schemaName);
 }
 
+/** Renderer grouping uses advertised IDs, including virtual outputs, before logical fallback. */
+export function messageOutputChannelId(
+  event: Pick<MessageEvent, "topic" | "schemaName" | "output" | "channelId">,
+): string {
+  return event.channelId ?? logicalOutputChannelId(event);
+}
+
 /** Channel discovery from the conversion metadata advertised to panels. */
 export function advertisedChannels(topics: readonly ExtensionTopic[]): Channel[] {
   return topics.flatMap((topic) => {

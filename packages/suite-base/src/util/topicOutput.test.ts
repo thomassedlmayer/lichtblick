@@ -2,24 +2,24 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { MessageEvent, TopicOutputDescriptor } from "@lichtblick/suite";
+import {
+  convertedChannelId,
+  nativeChannelId,
+  messageOutputChannelId,
+} from "@lichtblick/suite-base/util/channels";
 import { renderStreams } from "@lichtblick/suite-base/util/renderStreams";
 
-import {
-  getConverterId,
-  messageOutputKey,
-  messageChannelOutputKey,
-  resolveOutputConfig,
-  topicOutputKey,
-} from "./topicOutput";
+import { getConverterId, resolveOutputConfig } from "./topicOutput";
 
 const output: TopicOutputDescriptor = {
+  channelId: "converted-A",
   topic: "/objects",
   schemaName: "SceneUpdate",
   output: { kind: "converted", sourceSchemaName: "Objects", converterId: "A" },
 };
 
 describe("topic output identity and saved settings", () => {
-  it("retains logical settings when a replacement file assigns different channel IDs", () => {
+  it("retains unavailable overrides without attaching them to replacement channel IDs", () => {
     const input = {
       name: "/objects",
       schemaName: "Objects",
@@ -28,14 +28,14 @@ describe("topic output identity and saved settings", () => {
     const before = renderStreams([{ ...input, channelId: "mcap:7" }])[1]!;
     const after = renderStreams([{ ...input, channelId: "mcap:20" }])[1]!;
     const config = {
-      topicOutputs: { "/objects": { [before.legacyKey]: { visible: true, size: 7 } } },
+      topicOutputs: { "/objects": { [before.channelId]: { visible: true, size: 7 } } },
     };
     const snapshot = JSON.stringify(config);
     expect(after.channelId).not.toBe(before.channelId);
     expect(before.settingsPath).toEqual(["topics", "/objects", before.channelId]);
     expect(after.settingsPath).toEqual(["topics", "/objects", after.channelId]);
-    expect(after.legacyKey).toBe(before.legacyKey);
-    expect(resolveOutputConfig(config, after)).toEqual({ visible: true, size: 7 });
+    expect(resolveOutputConfig(config, before)).toEqual({ visible: true, size: 7 });
+    expect(resolveOutputConfig(config, after)).toEqual({});
     expect(JSON.stringify(config)).toBe(snapshot);
   });
 
@@ -77,12 +77,12 @@ describe("topic output identity and saved settings", () => {
       "foxglove.SceneUpdate · channel 5",
     ]);
     expect(
-      messageChannelOutputKey({
+      messageOutputChannelId({
         topic: "/cloud",
         schemaName: "foxglove.PointCloud",
         channelId: "5",
       }),
-    ).toBe(topicOutputKey("/cloud", outputs[2]!.output));
+    ).toBe(outputs[2]!.channelId);
   });
 
   it("names converters when they produce the same schema", () => {
@@ -102,14 +102,19 @@ describe("topic output identity and saved settings", () => {
     ]);
   });
 
-  it("inherits saved converter settings until a channel-specific override is saved", () => {
+  it("ignores intermediate overrides and inherits only main's real-topic settings", () => {
     const config = {
+      topics: { [output.topic]: { size: 3 } },
       topicOutputs: {
-        [output.topic]: { [topicOutputKey(output.topic, output.output)]: { size: 7 } },
+        [output.topic]: {
+          '["/objects","Objects","converted","A"]': { size: 7 },
+          '["/objects","Objects","converted","A","2"]': { size: 9 },
+        },
       },
     };
-    const selected = { ...output, output: { ...output.output, sourceChannelId: "2" } };
-    expect(resolveOutputConfig(config, selected)).toEqual({ size: 7 });
+    const snapshot = JSON.stringify(config);
+    expect(resolveOutputConfig(config, output)).toEqual({ size: 3 });
+    expect(JSON.stringify(config)).toBe(snapshot);
   });
   it("retains stable registration identity across reloads and distinguishes same-schema registrations", () => {
     const registration = {
@@ -125,15 +130,23 @@ describe("topic output identity and saved settings", () => {
     expect(getConverterId(registration)).not.toBe(getConverterId({ ...registration, id: "b" }));
   });
 
-  it("uses unambiguous keys and separates original data from every converter", () => {
-    expect(topicOutputKey("a\nb", output.output)).not.toBe(
-      topicOutputKey("a", { ...output.output, sourceSchemaName: "b\nObjects" }),
+  it("groups by explicit IDs and uses logical channel identity when IDs are absent", () => {
+    const event = { topic: "/objects", schemaName: "SceneUpdate", output: output.output };
+    expect(messageOutputChannelId({ ...event, channelId: "opaque-A" })).toBe("opaque-A");
+    expect(messageOutputChannelId(event)).toBe(
+      convertedChannelId(nativeChannelId("/objects", "Objects"), "A"),
     );
-    expect(topicOutputKey(output.topic, output.output)).not.toBe(
-      topicOutputKey(output.topic, { kind: "original", sourceSchemaName: "Objects" }),
+    expect(messageOutputChannelId(event)).not.toBe(
+      messageOutputChannelId({
+        ...event,
+        output: { ...output.output, kind: "converted", converterId: "B" },
+      }),
     );
-    expect(topicOutputKey(output.topic, output.output)).not.toBe(
-      topicOutputKey(output.topic, { ...output.output, kind: "converted", converterId: "B" }),
+    expect(messageOutputChannelId(event)).not.toBe(
+      messageOutputChannelId({
+        topic: "/objects",
+        schemaName: "SceneUpdate",
+      }),
     );
   });
 
@@ -145,7 +158,7 @@ describe("topic output identity and saved settings", () => {
     const settings = resolveOutputConfig(config, output, { nested: { size: 3 } });
     expect(settings).toEqual({ visible: true, nested: { color: "red", size: 3 } });
     expect(config.topicOutputs).toEqual({});
-    config.topicOutputs[output.topic] = { [topicOutputKey(output.topic, output.output)]: settings };
+    config.topicOutputs[output.topic] = { [output.channelId!]: settings };
     config.topics["/objects"].nested.color = "blue";
     config.topics["/objects"].visible = false;
     expect(resolveOutputConfig(config, output)).toEqual({
@@ -155,6 +168,7 @@ describe("topic output identity and saved settings", () => {
     expect(
       resolveOutputConfig(config, {
         ...output,
+        channelId: "converted-B",
         output: { ...output.output, kind: "converted", converterId: "B" },
       }),
     ).toEqual({ visible: false, nested: { color: "blue" } });
@@ -182,8 +196,6 @@ describe("topic output identity and saved settings", () => {
       receiveTime: { sec: 0, nsec: 0 },
       sizeInBytes: 0,
     };
-    expect(messageOutputKey(event)).toBe(
-      topicOutputKey(event.topic, { kind: "original", sourceSchemaName: event.schemaName }),
-    );
+    expect(messageOutputChannelId(event)).toBe(nativeChannelId(event.topic, event.schemaName));
   });
 });

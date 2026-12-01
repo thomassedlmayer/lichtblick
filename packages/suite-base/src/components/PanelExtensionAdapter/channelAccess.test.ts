@@ -5,7 +5,6 @@ import { MessageEvent, Subscription } from "@lichtblick/suite";
 import { PlayerPresence } from "@lichtblick/suite-base/players/types";
 import { InstalledMessageConverter } from "@lichtblick/suite-base/types/messageConverters";
 import { channelCatalog, convertedChannelId } from "@lichtblick/suite-base/util/channels";
-import { topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
 
 import { collateTopicSchemaConversions } from "./messageProcessing";
 import { createMessageRangeIterator } from "./messageRangeIterator";
@@ -85,12 +84,7 @@ it("passes settings for the selected source channel to its converter", () => {
     converter: (_message, event) => event.topicConfig,
   };
   const keys = ["first", "second"].map((sourceChannelId) =>
-    topicOutputKey("/shared", {
-      kind: "converted",
-      sourceSchemaName: "Input",
-      converterId: "A",
-      sourceChannelId,
-    }),
+    convertedChannelId(sourceChannelId, "A"),
   );
   const result = initRenderStateBuilder()({
     ...input(),

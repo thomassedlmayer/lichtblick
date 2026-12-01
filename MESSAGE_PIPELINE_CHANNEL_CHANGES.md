@@ -1,15 +1,12 @@
 # Message pipeline: changes from `main`
 
-This document compares local `main` with the current working tree. It includes
-tracked edits and new channel-related files, not just committed changes.
+This document describes the complete message-pipeline changes relative to local
+`main`, including the current uncommitted implementation. It covers native and
+virtual channel discovery, independent converter outputs and settings, stream
+selection, playback, historical reads, rendering, saved configuration and inspection UI.
 
-All comparisons use `main` as the baseline. The working tree adds independent
-converter outputs, output settings, native and virtual channel discovery,
-selection, playback, historical reads, and inspection UI. Intermediate branch
-implementations are outside this comparison.
-
-Interface excerpts below omit unchanged members. They describe the implementation
-in the working tree, rather than a proposed API.
+All comparisons describe `main` versus the resulting implementation. Interface
+excerpts omit unchanged members.
 
 ## Architectural summary
 
@@ -26,8 +23,7 @@ The new implementation separates these responsibilities:
 | Virtual channel | One converter registration applied to one native input channel. |
 | Schema | Describes message structure and selects compatible converters/render handlers. It does not uniquely identify a producer. |
 | Render stream | Advertised channel ID, real topic, schema, label, canonical settings path and conversion metadata for renderer state. |
-| Output settings key | Addresses per-output overrides in saved configuration; separate from runtime channel identity. |
-| Serialized selection alias | A render stream's `legacyKey`, used to read and save Image/camera selections. |
+| Channel ID in saved configuration | Addresses per-output overrides and explicit Image/camera selections using the same advertised identity as runtime routing. |
 
 For example, `/data` can contain native channels A and B, plus converter X and
 converter Y applied to A. Even when X and Y produce the same schema, they have
@@ -359,24 +355,28 @@ topics: Record<string, Partial<BaseSettings> | undefined>;
 topicOutputs?: Record<string, Record<string, Partial<BaseSettings>>>;
 ```
 
-The new storage is `topicOutputs[topicName][outputKey]`. An output key encodes
-topic, source schema, original/converted kind, converter ID for converted outputs,
-and optional source channel identity. Source channel identity is included in
-render descriptors when native channels share both topic and schema name.
+The added storage is `topicOutputs[realTopic][channelId]`. Native channels and
+converter outputs use their advertised channel IDs for both runtime addressing
+and saved overrides; the real topic remains the outer grouping key.
 
-Output-specific settings nodes generally use paths shaped as
-`["topics", topicName, channelId, ...]`. The advertised channel ID addresses the
-node; persistence maps it back to the existing serialized `topicOutputs` key.
-Editing a grouped native output creates its own override instead of changing the
-legacy topic defaults inherited by sibling outputs. A topic with
-one native stream and no converter outputs also retains the original
-`["topics", topicName, ...]` settings path.
+Output-specific settings nodes use paths shaped as
+`["topics", realTopic, channelId, ...]`. Editing a grouped native output creates
+its own override instead of changing the topic defaults inherited by sibling
+outputs. A topic with one native stream and no converter outputs retains the
+existing `["topics", realTopic, ...]` settings path and `topics[realTopic]` storage.
+An existing channel-specific override remains editable if that stream later
+becomes a lone native output.
 
-Effective settings merge panel defaults and converter defaults with the saved
-output override. If no output override exists, legacy `topics[topicName]` settings
-are used as fallback. Channel-specific lookup can also fall back to an existing
-output override without the channel qualifier. Reads do not write a migration
-into the layout.
+Effective settings merge panel defaults, converter defaults, then the saved
+channel-specific override. When no override exists, `topics[realTopic]` supplies
+the saved settings instead. The first output edit saves an independent snapshot
+of its effective configuration, so subsequent changes to topic defaults do not
+alter that output. Reading settings does not write to the layout.
+
+Explicit Image and camera selections also save advertised channel IDs. Layouts
+from `main` retain their real-topic selections and topic-based annotation
+configuration. Real-topic selections keep their established first supported
+output behavior; channel selections address one exact stream.
 
 ### Added renderer boundary methods
 
@@ -395,11 +395,11 @@ saveTopicSetting(path: readonly string[], value: unknown): void;
 setTopicSettings(draft: RendererConfig, key: string, settings: Partial<BaseSettings>): void;
 ```
 
-The topic-named settings methods currently retain compatibility behavior.
-`getTopicSettings()` includes saved topic-name entries plus effective settings
-indexed by channel ID. `getTopicLabel()` resolves a channel ID, while
-`setTopicSettings()` and `saveTopicSetting()` map runtime selections back to saved
-topic/output keys. These methods do not yet form a channel-only settings API.
+`getTopicSettings()` includes main's saved topic-name entries plus effective
+settings indexed by channel ID. `getTopicLabel()` resolves a channel ID.
+`setTopicSettings()` and `saveTopicSetting()` persist grouped outputs under
+`topicOutputs[realTopic][channelId]`, while preserving topic-based storage for
+lone native streams without an existing override.
 
 On `main`, the renderer consumes `Topic` entries and indexes them by real topic
 name in `topicsByName`. Renderables use `MessageEvent.topic` to identify their
@@ -412,7 +412,7 @@ contains the real topic name. It also carries the schema, display labels and
 conversion metadata. Renderer state can therefore distinguish streams sharing
 the same topic and schema. The public `Channel` type is also added relative to
 `main`; it advertises stream identity, while `RenderStream` provides the
-renderer-specific view and settings compatibility metadata.
+renderer-specific view, including the canonical settings path.
 
 Descriptors consume `RenderState.channels` and the advertised
 converter metadata; the shared discovery helper supports hosts without a catalog.
@@ -423,23 +423,27 @@ Schema handlers remain schema-based, while renderable state uses channel IDs.
 Renderable user data gains `streamId` for state and settings lookup. Its existing
 `topic` field continues to hold the real topic name for picking and Object Details.
 
-Layouts from `main` retain their topic settings and real-topic Image/camera
-selections. The working tree adds per-output storage and serialized output-selection
-aliases, exposed by a descriptor's `legacyKey`. Runtime settings lookup uses
-channel IDs; saved settings use the topic/output keys described above and inherit
-topic settings when no output override exists. Reads do not migrate layouts. Missing explicit
-selections remain unavailable, overrides survive channel removal, and ambiguous
-unqualified output selections do not pick one of several channels. Legacy real-topic
-selections retain their first supported output behavior.
+Layouts from `main` open without rewriting their topic settings, Image/camera
+selections or annotation configuration. Each advertised output inherits its real
+topic's settings until it has a saved override. Duplicate native channels,
+same-schema converters, marker namespaces and Image annotations can then retain
+independent settings and visibility.
 
-Settings match topic, source schema, conversion kind and converter; duplicate
-inputs additionally use source channel IDs. File replacement retains matching
-logical settings, while a changed source schema or converter identity does not reuse an output
-override. Reordering catalog entries does not change settings. Reordering sources
-can reassign `source:<index>:` IDs to otherwise indistinguishable streams; the
-existing layout format cannot detect that reassignment. Neither channel IDs nor
-legacy output keys guarantee persistence across recordings. No extra durable
-identity is provided.
+Unavailable explicit channel selections remain unavailable instead of choosing
+a sibling output. Channel removal or a missing converter leaves saved overrides
+and explicit selections intact. If the same channel returns, its settings apply
+again. Runtime queue filtering and latest-message reduction also use advertised
+channel IDs, falling back to logical topic/schema and converter identity for
+providers without IDs; producers sharing a topic do not displace each other.
+
+Persistence follows the advertised IDs within the current data source. Reordering
+catalog entries without changing IDs retains settings. Replacing a file or
+reordering combined sources can assign different IDs; saved overrides do not
+follow a stream whose ID changes. Reusing an ID on the same real topic can apply
+its saved settings to a different stream, even if its schema changes. Combined
+sources use `source:<index>:` qualification, which cannot detect reassignment of
+otherwise indistinguishable sources. There is no recording-independent persistence
+identity.
 
 ### Settings tree addressing and errors
 
@@ -468,10 +472,10 @@ paths, exempting supported image outputs while warning about visible 3D outputs.
 On `main`, converter settings are merged into the real-topic node and custom
 handlers receive that topic's configuration. The current implementation instead
 resolves output descriptors to the exact converter registration and supplies
-isolated effective output settings. `TopicOutputDescriptor.channelId` is optional:
-descriptors with an ID address channel-based output nodes; descriptors without one
-address serialized output-key nodes. Converter handlers retain their existing
-`["topics", realTopic, ...fields]` action paths.
+isolated effective output settings. Output nodes use the descriptor's advertised
+`channelId`; the public descriptor keeps this field optional, and the settings-path
+helper uses the real-topic path when it is absent. Converter handlers retain their
+existing `["topics", realTopic, ...fields]` action paths.
 
 Default handling still precedes custom handling. Built-in 3D and Image panels
 resolve the exact converter and run its handler against isolated effective output
@@ -479,14 +483,16 @@ settings after the renderer's default settings handler. The adapter passes the
 existing extension catalog store across the panel's separate React root; the
 panel subscribes directly to converter registrations without depending on an
 inherited React provider or recreating the panel when converters change.
-They write the final
-settings through `renderer.updateConfig`, refresh the settings nodes, and use
-`configChange`, React panel state, and the existing debounced save lifecycle.
+The panels write the final settings through `renderer.updateConfig`, refresh the
+settings nodes, and use `configChange`, React panel state, and the existing
+debounced save lifecycle.
 The adapter is told that these panels handle output settings, so it does not
 apply or save the action again. Other panels retain adapter-side handling.
-There is no separate output-configuration callback. Saved configuration changes
-trigger current-frame and preloaded-history reconversion through the existing
-render-state builder; unchanged effective settings retain their cached identity.
+Saved configuration changes trigger current-frame and preloaded-history
+reconversion through the existing render-state builder, including immediate
+updates while paused. Unchanged effective settings retain their cached identity
+for stateful converters. Configuration ownership and the existing save lifecycle
+remain the same as on `main`.
 
 ## Behavior changes at each pipeline boundary
 
@@ -502,19 +508,21 @@ render-state builder; unchanged effective settings retain their cached identity.
 | Seek/backfill | Topic is generally the unit of latest-message coverage. | Selected channels are backfilled independently; pipeline replay cache clears on seek or player changes. |
 | Converter selection | Destination schema selects a matching registration. | Optional exact converter/channel selection; conversion uses the actual event schema. |
 | 3D latest-message reduction | Groups messages by topic. | Groups by channel/output identity so native and converted producers do not displace each other. |
-| 3D configuration | One visibility/settings block per topic. | Independent output settings and rendering keys, with legacy fallback. |
+| 3D configuration | One visibility/settings block per topic. | Channel-keyed output overrides and rendering state, with inheritance from existing real-topic settings. |
 | Inspection UI | Primarily topic/message-path selection. | Channels inspector and Raw Messages can select native or converted streams; channel IDs are saved separately from message-path syntax. |
 
 ## Compatibility and remaining limits
 
 - Existing optional-field-free subscriptions remain usable. Sources without
   explicit channel IDs get logical native identities derived from topic/schema.
-- Topic names on events are unchanged. Renderer state uses advertised channel IDs;
-  saved per-output settings use serialized topic/output keys, while Image/camera
-  selections use the descriptor's serialized selection alias.
-- Channel IDs are source-local, not durable across reordered recordings or live
-  reconnects that assign different numbers. Saved selections depending on those
-  IDs have the same limitation.
+- Topic names on events are unchanged. Renderer state, per-output saved overrides
+  and explicit Image/camera selections use advertised channel IDs. Main's
+  real-topic settings, selections and annotation configuration remain supported
+  without read-time layout writes.
+- Channel IDs are source-local, not durable across replaced files, reordered
+  recordings or live reconnects that assign different numbers. Saved overrides
+  and explicit selections have the same limitation; unavailable IDs do not fall
+  back to sibling outputs.
 - Per-channel decoding does not resolve the global datatype registry's schema-name
   collisions. Conflicting same-name schema definitions still need a channel-scoped
   metadata registry for accurate field discovery.
@@ -530,9 +538,16 @@ render-state builder; unchanged effective settings retain their cached identity.
 
 The working tree contains tests for exact native/virtual selection, unavailable
 IDs, producer-specific converter settings, range delivery, same-name schema
-decoding, per-channel sampling and backfill, combined-recording namespaces, and
-seeking with synchronized channels. Useful entry points:
+decoding, per-channel sampling and backfill, combined-recording namespaces,
+seeking with synchronized channels, independent video queues, inherited topic and
+annotation settings, channel-keyed persistence, and paused-frame reconversion.
+Useful entry points:
 
+- [Renderer settings, selections and persistence](packages/suite-base/src/panels/ThreeDeeRender/Renderer.test.ts)
+- [Output settings and identity](packages/suite-base/src/util/topicOutput.test.ts)
+- [Converter output configuration and sampling](packages/suite-base/src/components/PanelExtensionAdapter/topicOutputs.test.ts)
+- [Paused-frame and history reconversion](packages/suite-base/src/components/PanelExtensionAdapter/renderState.test.ts)
+- [Independent video queues](packages/suite-base/src/panels/ThreeDeeRender/renderables/Images/filterCompressedVideoQueue.test.ts)
 - [Adapter channel access](packages/suite-base/src/components/PanelExtensionAdapter/channelAccess.test.ts)
 - [Subscription resolution](packages/suite-base/src/components/PanelExtensionAdapter/subscriptionResolution.test.ts)
 - [Range subscription](packages/suite-base/src/components/PanelExtensionAdapter/useSubscribeMessageRange.test.ts)

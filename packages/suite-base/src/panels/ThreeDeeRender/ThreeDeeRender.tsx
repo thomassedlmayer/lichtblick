@@ -48,7 +48,6 @@ import { renderStreams } from "@lichtblick/suite-base/util/renderStreams";
 import {
   getConverterId,
   resolveOutputConfig,
-  topicOutputKey,
   withSettingsPath,
 } from "@lichtblick/suite-base/util/topicOutput";
 
@@ -684,11 +683,10 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     ) => {
       const outputConfig = resolveOutputConfig(config, output, output.defaultConfig);
       const annotationConfig =
-        config.imageMode.annotations?.[output.legacyKey] ??
+        config.imageMode.annotations?.[output.channelId] ??
         config.imageMode.annotations?.[output.topic];
       const visibility =
-        config.topicOutputs?.[output.topic]?.[topicOutputKey(output.topic, output.output)]
-          ?.visible ??
+        config.topicOutputs?.[output.topic]?.[output.channelId]?.visible ??
         annotationConfig?.visible ??
         outputConfig.visible;
       const shouldSubscribe =

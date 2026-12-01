@@ -33,7 +33,7 @@ import * as PanelStateContextProvider from "@lichtblick/suite-base/providers/Pan
 import PanelSetup, { Fixture } from "@lichtblick/suite-base/stories/PanelSetup";
 import ThemeProvider from "@lichtblick/suite-base/theme/ThemeProvider";
 import { convertedChannelId } from "@lichtblick/suite-base/util/channels";
-import { getConverterId, topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
+import { getConverterId } from "@lichtblick/suite-base/util/topicOutput";
 
 import PanelExtensionAdapter from "./PanelExtensionAdapter";
 import { BuiltinPanelExtensionContext } from "./types";
@@ -195,10 +195,9 @@ describe("PanelExtensionAdapter", () => {
   });
 
   it.each([
-    [false, false],
-    [true, false],
-    [true, true],
-  ])("dispatches output settings once (channel paths: %s, panel handles outputs: %s)", async (channelPaths, handlesTopicOutputSettings) => {
+    false,
+    true,
+  ])("dispatches output settings once (panel handles outputs: %s)", async (handlesTopicOutputSettings) => {
     const updateTree = jest.fn();
     const spy = jest
       .spyOn(PanelStateContextProvider, "usePanelSettingsTreeUpdate")
@@ -223,7 +222,7 @@ describe("PanelExtensionAdapter", () => {
       },
     }));
     const descriptors = registrations.map((entry) => ({
-      channelId: channelPaths ? `opaque:${entry.id}` : undefined,
+      channelId: `opaque:${entry.id}`,
       topic: "/objects",
       schemaName: "SceneUpdate",
       output: {
@@ -232,19 +231,22 @@ describe("PanelExtensionAdapter", () => {
         converterId: getConverterId(entry),
       },
     }));
-    const keyA = topicOutputKey("/objects", descriptors[0]!.output);
-    const keyB = topicOutputKey("/objects", descriptors[1]!.output);
+    const keyA = descriptors[0]!.channelId;
+    const keyB = descriptors[1]!.channelId;
     const initialConfig = {
       topics: { "/objects": { color: "red" } },
       topicOutputs: { "/objects": { [keyB]: { size: 2 } } },
     };
     const saveConfig = jest.fn();
     const initPanel = (context: BuiltinPanelExtensionContext) => {
-      context.updatePanelSettingsEditor({
-        actionHandler: () => order.push("native"),
-        topicOutputs: descriptors,
-        nodes: {},
-      }, { handlesTopicOutputSettings });
+      context.updatePanelSettingsEditor(
+        {
+          actionHandler: () => order.push("native"),
+          topicOutputs: descriptors,
+          nodes: {},
+        },
+        { handlesTopicOutputSettings },
+      );
     };
     render(
       <ThemeProvider isDark>
@@ -269,7 +271,7 @@ describe("PanelExtensionAdapter", () => {
       updateTree.mock.calls[0]?.[0]?.actionHandler({
         action: "update",
         payload: {
-          path: ["topics", "/objects", descriptors[0]!.channelId ?? keyA, "size"],
+          path: ["topics", "/objects", descriptors[0]!.channelId, "size"],
           input: "number",
           value: 7,
         },

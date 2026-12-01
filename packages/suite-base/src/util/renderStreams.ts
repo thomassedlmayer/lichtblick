@@ -9,21 +9,19 @@ import * as _ from "lodash-es";
 import { Channel, Topic, TopicOutput, TopicOutputDescriptor } from "@lichtblick/suite";
 
 import { advertisedChannels } from "./channels";
-import { outputSettingsPath, topicOutputKey } from "./topicOutput";
+import { outputSettingsPath } from "./topicOutput";
 
 export type RenderStream = TopicOutputDescriptor & {
   channelId: string;
-  /** Canonical runtime settings address; saved layout keys remain a separate boundary. */
+  /** Settings address shared by runtime actions and saved output overrides. */
   settingsPath: readonly string[];
-  /** Serialized selection alias only; never used as runtime identity. */
-  legacyKey: string;
   label: string;
   convertibleTo?: readonly string[];
   converterLabel?: string;
   defaultConfig?: unknown;
 };
 
-/** Runtime identity comes from shared channel discovery; serialized aliases stay at the boundary. */
+/** Runtime and persistence identity come from shared channel discovery. */
 export function renderStreams(
   topics: readonly Topic[] | undefined,
   catalog?: readonly Channel[],
@@ -51,14 +49,7 @@ export function renderStreams(
       sourceSchemaName: topic.schemaName,
       ...channelIdentity,
     };
-    const multipleSchemas =
-      new Set(topics?.filter((entry) => entry.name === topic.name).map((entry) => entry.schemaName))
-        .size > 1;
     outputs.push({
-      legacyKey:
-        multipleSchemas || sourceChannelId != undefined
-          ? topicOutputKey(topic.name, original)
-          : topic.name,
       channelId: native.id,
       topic: topic.name,
       schemaName: topic.schemaName,
@@ -97,7 +88,6 @@ export function renderStreams(
       const converterSuffix = matchingConverters.size > 1 ? ` · ${converterName}` : "";
       const channelSuffix = sourceChannelId == undefined ? "" : ` · channel ${sourceChannelId}`;
       outputs.push({
-        legacyKey: topicOutputKey(topic.name, output),
         channelId: converted.id,
         topic: topic.name,
         schemaName: conversion.schemaName,

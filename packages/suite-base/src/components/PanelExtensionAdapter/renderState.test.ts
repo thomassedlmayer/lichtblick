@@ -13,7 +13,7 @@ import { EMPTY_GLOBAL_VARIABLES } from "@lichtblick/suite-base/hooks/useGlobalVa
 import { RosTime } from "@lichtblick/suite-base/panels/ThreeDeeRender/ros";
 import { PlayerPresence } from "@lichtblick/suite-base/players/types";
 import PlayerBuilder from "@lichtblick/suite-base/testing/builders/PlayerBuilder";
-import { topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
+import { convertedChannelId, nativeChannelId } from "@lichtblick/suite-base/util/channels";
 import { BasicBuilder } from "@lichtblick/test-builders";
 
 import { BuilderRenderStateInput, initRenderStateBuilder } from "./renderState";
@@ -817,11 +817,7 @@ describe("renderState", () => {
   it("reconverts paused frames and history once when saved output configuration changes", () => {
     const buildRenderState = initRenderStateBuilder();
     const converter = jest.fn((_message, event) => event.topicConfig);
-    const key = topicOutputKey("test", {
-      kind: "converted",
-      sourceSchemaName: "schema",
-      converterId: "A",
-    });
+    const key = convertedChannelId(nativeChannelId("test", "schema"), "A");
     const input: BuilderRenderStateInput = {
       ...makeInitialState(),
       subscriptions: [{ topic: "test", convertTo: "otherSchema", converterId: "A", preload: true }],

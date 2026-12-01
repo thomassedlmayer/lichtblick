@@ -272,12 +272,7 @@ export class Images extends SceneExtension<ImageRenderable> {
       calibrationSchemas,
     );
 
-    const value =
-      fields[0] === "cameraInfoTopic" && typeof action.payload.value === "string"
-        ? (this.renderer.renderStreams.find((stream) => stream.channelId === action.payload.value)
-            ?.legacyKey ?? action.payload.value)
-        : action.payload.value;
-    this.saveSetting(path, value);
+    this.saveSetting(path, action.payload.value);
 
     const settings = (this.renderer.getTopicSettings()[imageTopic] ??
       {}) as Partial<LayerSettingsImage>;
@@ -407,9 +402,7 @@ export class Images extends SceneExtension<ImageRenderable> {
       // Update user settings with the newly selected CameraInfo topic
       this.renderer.updateConfig((draft) => {
         const updatedUserSettings = { ...settings };
-        updatedUserSettings.cameraInfoTopic =
-          this.renderer.renderStreams.find((stream) => stream.channelId === newCameraInfoTopic)
-            ?.legacyKey ?? newCameraInfoTopic;
+        updatedUserSettings.cameraInfoTopic = newCameraInfoTopic;
         this.renderer.setTopicSettings(draft, imageTopic, updatedUserSettings);
       });
       this.updateSettingsTree();

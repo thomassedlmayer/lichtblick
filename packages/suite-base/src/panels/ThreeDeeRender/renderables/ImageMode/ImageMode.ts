@@ -400,12 +400,12 @@ export class ImageMode
     this.#removeImageRenderable();
 
     this.renderer.updateConfig((draft) => {
-      draft.imageMode.imageTopic = imageTopic.legacyKey;
+      draft.imageMode.imageTopic = imageTopic.channelId;
       if (matchingCalibrationTopic != undefined) {
-        if (draft.imageMode.calibrationTopic !== matchingCalibrationTopic.legacyKey) {
+        if (draft.imageMode.calibrationTopic !== matchingCalibrationTopic.channelId) {
           this.#clearCameraModel();
         }
-        draft.imageMode.calibrationTopic = matchingCalibrationTopic.legacyKey;
+        draft.imageMode.calibrationTopic = matchingCalibrationTopic.channelId;
       }
     });
     if (matchingCalibrationTopic) {
@@ -679,8 +679,7 @@ export class ImageMode
     );
     if (
       selectedOutput != undefined &&
-      (selectedOutput.output.kind === "converted" ||
-        selectedOutput.legacyKey !== selectedOutput.topic) &&
+      this.renderer.getTopicSettingsPath(selectedOutput.channelId).length === 3 &&
       !["imageTopic", "calibrationTopic", "synchronize"].includes(path[1] ?? "")
     ) {
       this.saveSetting(
@@ -688,12 +687,7 @@ export class ImageMode
         value,
       );
     } else {
-      const selection =
-        typeof value === "string" && ["imageTopic", "calibrationTopic"].includes(path[1] ?? "")
-          ? (this.renderer.renderStreams.find((stream) => stream.channelId === value)?.legacyKey ??
-            value)
-          : value;
-      this.saveSetting(path, selection);
+      this.saveSetting(path, value);
     }
     const config = this.getImageModeSettings();
 
@@ -990,7 +984,6 @@ export class ImageMode
     for (const output of this.renderer.renderStreams) {
       annotations[output.channelId] = {
         ...annotations[output.topic],
-        ...annotations[output.legacyKey],
         ...annotations[output.channelId],
         ...this.renderer.getTopicSettings()[output.channelId],
       };

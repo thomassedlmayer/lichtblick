@@ -23,7 +23,7 @@ import { DEFAULT_PUBLISH_SETTINGS } from "@lichtblick/suite-base/panels/ThreeDee
 import { TFMessage, TransformStamped } from "@lichtblick/suite-base/panels/ThreeDeeRender/ros";
 import { makePose } from "@lichtblick/suite-base/panels/ThreeDeeRender/transforms";
 import IAnalytics from "@lichtblick/suite-base/services/IAnalytics";
-import { topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
+import { convertedChannelId, nativeChannelId } from "@lichtblick/suite-base/util/channels";
 import { BasicBuilder } from "@lichtblick/test-builders";
 
 import { RendererConfig } from "./IRenderer";
@@ -309,9 +309,7 @@ describe("3D Renderer", () => {
     expect(renderer.getTopicSettings()[native.channelId]?.visible).toBe(false);
     expect(renderer.getTopicSettings()[converted.channelId]?.visible).toBe(true);
     expect(renderer.config.topics).toEqual(before.topics);
-    expect(Object.keys(renderer.config.topicOutputs?.["/scene"] ?? {})).toEqual([
-      topicOutputKey(native.topic, native.output),
-    ]);
+    expect(Object.keys(renderer.config.topicOutputs?.["/scene"] ?? {})).toEqual([native.channelId]);
     renderer.settings.errors.add(
       renderer.getTopicSettingsPath(converted.channelId),
       "test",
@@ -745,7 +743,7 @@ describe("3D Renderer", () => {
     ]);
     expect(extension.renderables.size).toBe(2);
     expect(extension.renderables.has(a.channelId)).toBe(false);
-    expect(renderer.config.topicOutputs?.["/scene"]).toHaveProperty([a.legacyKey]);
+    expect(renderer.config.topicOutputs?.["/scene"]).toHaveProperty([a.channelId]);
     expect(extension.renderables.get(b.channelId)?.children).toHaveLength(1);
     renderer.dispose();
   });
@@ -760,6 +758,7 @@ describe("3D Renderer", () => {
         imageMode: { imageTopic: "/encoded" },
       },
     });
+    const originalConfig = renderer.config;
     renderer.setTopics([
       {
         name: "/encoded",
@@ -770,6 +769,7 @@ describe("3D Renderer", () => {
         ],
       },
     ]);
+    expect(renderer.config).toBe(originalConfig);
     const a = renderer.renderStreams[1]!;
     const b = renderer.renderStreams[2]!;
     expect(renderer.settings.tree().imageMode?.fields?.imageTopic?.value).toBe(a.channelId);
@@ -781,7 +781,7 @@ describe("3D Renderer", () => {
         value: 27,
       },
     });
-    expect(renderer.config.topicOutputs?.["/encoded"]?.[a.legacyKey]).toMatchObject({
+    expect(renderer.config.topicOutputs?.["/encoded"]?.[a.channelId]).toMatchObject({
       brightness: 27,
     });
     renderer.settings.handleAction({
@@ -792,6 +792,7 @@ describe("3D Renderer", () => {
         value: b.channelId,
       },
     });
+    expect(renderer.config.imageMode.imageTopic).toBe(b.channelId);
     expect(renderer.settings.tree().imageMode?.fields?.brightness?.value).not.toBe(27);
     renderer.settings.handleAction({
       action: "update",
@@ -802,10 +803,78 @@ describe("3D Renderer", () => {
       },
     });
     expect(renderer.settings.tree().imageMode?.fields?.brightness?.value).toBe(27);
-    const unavailable = JSON.stringify(["/encoded", "InputImage", "converted", "missing"]);
+    expect(renderer.config.imageMode.imageTopic).toBe(a.channelId);
+    const unavailable = convertedChannelId(nativeChannelId("/encoded", "InputImage"), "missing");
     expect(renderer.resolveTopicOutput(unavailable, new Set(["foxglove.RawImage"]))).toBe(
       unavailable,
     );
+    renderer.dispose();
+  });
+
+  it("inherits main's annotation settings and saves independent channel visibility", () => {
+    const renderer = new Renderer({
+      ...defaultRendererProps,
+      canvas,
+      interfaceMode: "image",
+      config: {
+        ...defaultRendererConfig,
+        imageMode: {
+          imageTopic: "/camera/image",
+          annotations: { "/annotations": { visible: true } },
+        },
+      },
+    });
+    const originalConfig = renderer.config;
+    renderer.setTopics([
+      { name: "/camera/image", schemaName: "foxglove.RawImage", channelId: "image" },
+      ...["annotation-A", "annotation-B"].map((channelId) => ({
+        name: "/annotations",
+        schemaName: "foxglove.ImageAnnotations",
+        channelId,
+      })),
+    ]);
+    expect(renderer.config).toBe(originalConfig);
+    const nodes = () => renderer.settings.tree().topics?.children?.["/annotations"]?.children;
+    expect(nodes()?.["annotation-A"]?.visible).toBe(true);
+    expect(nodes()?.["annotation-B"]?.visible).toBe(true);
+    renderer.settings.handleAction({
+      action: "update",
+      payload: {
+        path: ["topics", "/annotations", "annotation-A", "visible"],
+        input: "boolean",
+        value: false,
+      },
+    });
+    expect(nodes()?.["annotation-A"]?.visible).toBe(false);
+    expect(nodes()?.["annotation-B"]?.visible).toBe(true);
+    expect(renderer.config.topicOutputs?.["/annotations"]).toMatchObject({
+      "annotation-A": { visible: false },
+    });
+    expect(renderer.config.imageMode.annotations).toEqual({ "/annotations": { visible: true } });
+    renderer.dispose();
+  });
+
+  it("keeps unavailable Image and calibration channel selections without choosing siblings", () => {
+    const renderer = new Renderer({
+      ...defaultRendererProps,
+      canvas,
+      interfaceMode: "image",
+      config: {
+        ...defaultRendererConfig,
+        imageMode: { imageTopic: "missing-image", calibrationTopic: "missing-camera" },
+        topicOutputs: { "/camera/image": { "missing-image": { visible: true } } },
+      },
+    });
+    const saved = renderer.config;
+    renderer.setTopics([
+      { name: "/camera/image", schemaName: "foxglove.RawImage", channelId: "image" },
+      { name: "/camera/info", schemaName: "foxglove.CameraCalibration", channelId: "camera" },
+    ]);
+    expect(renderer.settings.tree().imageMode?.fields?.imageTopic?.value).toBe("missing-image");
+    expect(renderer.settings.tree().imageMode?.fields?.calibrationTopic?.value).toBe(
+      "missing-camera",
+    );
+    expect(renderer.config).toBe(saved);
     renderer.dispose();
   });
 
@@ -840,7 +909,7 @@ describe("3D Renderer", () => {
     expect(renderer.getRenderStreamId({ ...event, output: converted.output })).toBe(
       "opaque-output",
     );
-    expect(renderer.resolveTopicOutput(converted.legacyKey, new Set([event.schemaName]))).toBe(
+    expect(renderer.resolveTopicOutput(converted.channelId, new Set([event.schemaName]))).toBe(
       "opaque-output",
     );
     renderer.dispose();
@@ -862,18 +931,22 @@ describe("3D Renderer", () => {
     const saved = renderer.config;
     renderer.setTopics([...topics].reverse());
     expect(renderer.getTopicSettings()[selected.channelId]?.visible).toBe(true);
-    expect(renderer.resolveTopicOutput(selected.legacyKey, schemas)).toBe(selected.channelId);
+    expect(renderer.resolveTopicOutput(selected.channelId, schemas)).toBe(selected.channelId);
     // An unqualified explicit output selection is ambiguous and remains unavailable.
     const unqualified = JSON.stringify(["/scene", "foxglove.SceneUpdate", "original", ""]);
     expect(renderer.resolveTopicOutput(unqualified, schemas)).toBe(unqualified);
     renderer.setTopics([]);
-    expect(renderer.resolveTopicOutput(selected.legacyKey, schemas)).toBe(selected.legacyKey);
+    expect(renderer.resolveTopicOutput(selected.channelId, schemas)).toBe(selected.channelId);
     expect(renderer.config).toEqual(saved);
     renderer.setTopics(topics);
     expect(renderer.getTopicSettings()[selected.channelId]?.visible).toBe(true);
-    // A replacement stream with a different schema cannot inherit an output override.
+    renderer.setTopics([{ ...topics[0]!, channelId: "replacement" }]);
+    expect(renderer.getTopicSettings().replacement?.visible).toBeUndefined();
+    expect(renderer.resolveTopicOutput(selected.channelId, schemas)).toBe(selected.channelId);
+    expect(renderer.config).toEqual(saved);
+    // Reusing a channel ID reuses its settings, even if its schema changes.
     renderer.setTopics([{ ...topics[0]!, schemaName: "foxglove.PointCloud" }]);
-    expect(renderer.getTopicSettings()[selected.channelId]?.visible).toBeUndefined();
+    expect(renderer.getTopicSettings()[selected.channelId]?.visible).toBe(true);
     expect(renderer.config).toEqual(saved);
     renderer.dispose();
   });
@@ -887,7 +960,14 @@ describe("3D Renderer", () => {
     ]);
     const selected = renderer.renderStreams[2]!;
     renderer.saveTopicSetting(["topics", "image", "visible"], true);
-    renderer.saveTopicSetting(["topics", "image", "cameraInfoTopic"], selected.legacyKey);
+    renderer.settings.handleAction({
+      action: "update",
+      payload: {
+        path: ["topics", "/camera/image", "cameraInfoTopic"],
+        input: "select",
+        value: selected.channelId,
+      },
+    });
     const subscriptions = renderer.schemaSubscriptions.get("foxglove.CameraCalibration")!;
     expect(
       subscriptions.some((subscription) => subscription.shouldSubscribe?.("camera-B") === true),
@@ -896,7 +976,7 @@ describe("3D Renderer", () => {
       subscriptions.some((subscription) => subscription.shouldSubscribe?.("camera-A") === true),
     ).toBe(false);
     expect(renderer.config.topics["/camera/image"]).toMatchObject({
-      cameraInfoTopic: selected.legacyKey,
+      cameraInfoTopic: selected.channelId,
     });
     renderer.dispose();
   });

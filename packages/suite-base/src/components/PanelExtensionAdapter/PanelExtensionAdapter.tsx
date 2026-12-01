@@ -64,7 +64,6 @@ import { maybeCast } from "@lichtblick/suite-base/util/maybeCast";
 import {
   getConverterId,
   resolveOutputConfig,
-  topicOutputKey,
   withSettingsPath,
 } from "@lichtblick/suite-base/util/topicOutput";
 
@@ -400,11 +399,9 @@ function PanelExtensionAdapter(
               path[2] == undefined
                 ? undefined
                 : settingsTreeRef.current?.topicOutputs?.find(
-                    (entry) =>
-                      entry.topic === topicName &&
-                      (entry.channelId ?? topicOutputKey(entry.topic, entry.output)) === path[2],
+                    (entry) => entry.topic === topicName && entry.channelId === path[2],
                   );
-            if (descriptor != undefined) {
+            if (descriptor?.channelId != undefined) {
               if (descriptor.output.kind !== "converted") {
                 return;
               }
@@ -418,7 +415,7 @@ function PanelExtensionAdapter(
               const effective = resolveOutputConfig(draft, descriptor, settings.defaultConfig);
               draft.topicOutputs ??= {};
               draft.topicOutputs[topicName] ??= {};
-              const outputKey = topicOutputKey(descriptor.topic, descriptor.output);
+              const outputKey = descriptor.channelId;
               draft.topicOutputs[topicName][outputKey] = effective;
               if (action.action === "update") {
                 if (action.payload.value == undefined) {
@@ -647,7 +644,8 @@ function PanelExtensionAdapter(
             (entry) =>
               path[0] === "topics" &&
               entry.topic === path[1] &&
-              (entry.channelId ?? topicOutputKey(entry.topic, entry.output)) === path[2],
+              entry.channelId != undefined &&
+              entry.channelId === path[2],
           );
           if (options?.handlesTopicOutputSettings !== true || isOutputAction !== true) {
             extensionSettingsActionHandler(action);

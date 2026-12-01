@@ -23,7 +23,6 @@ import {
 import type { MessageEvent } from "@lichtblick/suite-base/players/types";
 import MessageEventBuilder from "@lichtblick/suite-base/testing/builders/MessageEventBuilder";
 import RenderStateBuilder from "@lichtblick/suite-base/testing/builders/RenderStateBuilder";
-import { topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
 
 import { RendererConfig } from "./IRenderer";
 import { Renderer } from "./Renderer";
@@ -200,7 +199,7 @@ describe("ThreeDeeRender", () => {
           converterId: "A",
         },
       };
-      const key = topicOutputKey(output.topic, output.output);
+      const key = output.channelId;
       const order: string[] = [];
       const handler = jest.fn((action: SettingsTreeAction, effective: unknown) => {
         order.push("converter");

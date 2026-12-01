@@ -18,7 +18,6 @@ import {
   getConverterId,
   resolveOutputConfig,
   TopicOutputConfig,
-  topicOutputKey,
 } from "@lichtblick/suite-base/util/topicOutput";
 
 import { ResolvedSubscription, resolveSubscriptions } from "./subscriptionResolution";
@@ -79,13 +78,10 @@ export function convertMessage(
         sourceSchemaName: messageEvent.schemaName,
         converterId: getConverterId(converter),
       };
-      const channelOutput = { ...output, sourceChannelId: messageChannelId(messageEvent) };
-      const configuredOutput =
-        context?.config?.topicOutputs?.[messageEvent.topic]?.[
-          topicOutputKey(messageEvent.topic, channelOutput)
-        ] == undefined
-          ? output
-          : channelOutput;
+      const channelId = convertedChannelId(
+        messageChannelId(messageEvent),
+        getConverterId(converter),
+      );
       let topicConfig =
         context?.config == undefined
           ? messageEvent.topicConfig
@@ -94,17 +90,15 @@ export function convertMessage(
               {
                 topic: messageEvent.topic,
                 schemaName: converter.toSchemaName,
-                output: configuredOutput,
+                output,
+                channelId,
               },
               context.panelType == undefined
                 ? undefined
                 : converter.panelSettings?.[context.panelType]?.defaultConfig,
             );
       if (context?.config != undefined && context.outputConfigCache != undefined) {
-        const outputKey = JSON.stringify([
-          messageChannelId(messageEvent),
-          topicOutputKey(messageEvent.topic, output),
-        ])!;
+        const outputKey = channelId;
         const cachedConfig = context.outputConfigCache.get(outputKey);
         // Stateful converters may use settings identity to track entities between messages.
         // Keep that identity until this output's effective settings actually change.
@@ -126,7 +120,7 @@ export function convertMessage(
       }
       convertedMessages.push({
         topic: messageEvent.topic,
-        channelId: convertedChannelId(messageChannelId(messageEvent), getConverterId(converter)),
+        channelId,
         schemaName: converter.toSchemaName,
         receiveTime: messageEvent.receiveTime,
         message: convertedMessage,

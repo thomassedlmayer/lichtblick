@@ -11,7 +11,7 @@ import {
 } from "@lichtblick/suite-base/context/PanelStateContext";
 import PlayerBuilder from "@lichtblick/suite-base/testing/builders/PlayerBuilder";
 import { maybeCast } from "@lichtblick/suite-base/util/maybeCast";
-import { getConverterId, topicOutputKey } from "@lichtblick/suite-base/util/topicOutput";
+import { getConverterId } from "@lichtblick/suite-base/util/topicOutput";
 import { BasicBuilder } from "@lichtblick/test-builders";
 
 jest.mock("@lichtblick/suite-base/util/maybeCast");
@@ -67,7 +67,7 @@ describe("buildSettingsTree", () => {
     };
   }
 
-  it("merges converter fields at advertised channel paths while reading serialized overrides", () => {
+  it("merges converter fields at advertised channel paths while reading channel overrides", () => {
     const converter = {
       id: "A",
       fromSchemaName: "Input",
@@ -94,7 +94,7 @@ describe("buildSettingsTree", () => {
     };
     const config = {
       topicOutputs: {
-        "/objects": { [topicOutputKey(descriptor.topic, descriptor.output)]: { label: "saved" } },
+        "/objects": { [descriptor.channelId]: { label: "saved" } },
       },
     };
     const nodes = {
@@ -124,7 +124,7 @@ describe("buildSettingsTree", () => {
     );
     expect(nodes.topics.children["/objects"].children["opaque:output"]).toEqual({ visible: true });
     expect(config.topicOutputs["/objects"]).toEqual({
-      [topicOutputKey(descriptor.topic, descriptor.output)]: { label: "saved" },
+      [descriptor.channelId]: { label: "saved" },
     });
   });
 
