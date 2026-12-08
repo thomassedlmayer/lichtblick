@@ -6,21 +6,23 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
 import Logger from "@lichtblick/log";
-import { MessageEvent, Subscription } from "@lichtblick/suite";
+import { MessageEvent } from "@lichtblick/suite";
 import { CreateMessageRangeIteratorParams } from "@lichtblick/suite-base/components/PanelExtensionAdapter";
 import { BATCH_INTERVAL_MS } from "@lichtblick/suite-base/components/PanelExtensionAdapter/contants";
+
+import { matchesResolvedSubscription, resolveSubscriptions } from "./subscriptionResolution";
 
 const log = Logger.getLogger(__filename);
 
 /**
  * Creates an async iterable that processes messages from a raw batch iterator,
- * applying conversions and batching as needed.
+ * selecting channel events and batching as needed.
  */
 export function createMessageRangeIterator(params: CreateMessageRangeIteratorParams): {
   iterable: AsyncIterable<MessageEvent[]>;
   cancel: () => void;
 } {
-  const { topic, convertTo, rawBatchIterator, sortedTopics, messageConverters, emitAlert } = params;
+  const { topic, convertTo, rawBatchIterator, sortedTopics, messageConverters } = params;
 
   // Create a cancellation token
   let cancelled = false;
@@ -29,24 +31,20 @@ export function createMessageRangeIterator(params: CreateMessageRangeIteratorPar
   const messageEventIterable = {
     async *[Symbol.asyncIterator]() {
       try {
-        // Create a fake subscription to get message converters for this topic
-        // Include convertTo if specified to get proper conversion setup
-        const subscription: Subscription = convertTo
-          ? { topic, preload: true, convertTo }
-          : { topic, preload: true };
-
-        // Import necessary functions for message processing
-        const { convertMessage, collateTopicSchemaConversions } = await import(
-          "./messageProcessing"
-        );
-
-        const collatedConversions = collateTopicSchemaConversions(
-          [subscription],
-          sortedTopics,
-          messageConverters,
-        );
-
-        const { topicSchemaConverters, unconvertedSubscriptionTopics } = collatedConversions;
+        const selections =
+          params.resolvedSubscriptions ??
+          resolveSubscriptions(
+            [
+              {
+                topic,
+                convertTo,
+                converterId: params.converterId,
+                channelId: params.channelId,
+              },
+            ],
+            sortedTopics,
+            messageConverters,
+          );
 
         let batchMessages: MessageEvent[] = [];
         let lastBatchTime = performance.now();
@@ -64,15 +62,8 @@ export function createMessageRangeIterator(params: CreateMessageRangeIteratorPar
 
           const msgEvent = iterResult.msgEvent;
 
-          // If the topic is not in unconvertedSubscriptionTopics, skip conversion
-          if (unconvertedSubscriptionTopics.has(msgEvent.topic)) {
+          if (selections.some((selection) => matchesResolvedSubscription(msgEvent, selection))) {
             batchMessages.push(msgEvent);
-          }
-          // Apply message conversion if converters exist
-          if (topicSchemaConverters.size > 0) {
-            convertMessage(msgEvent, topicSchemaConverters, batchMessages, undefined, {
-              emitAlert,
-            });
           }
 
           if (performance.now() - lastBatchTime > BATCH_INTERVAL_MS) {

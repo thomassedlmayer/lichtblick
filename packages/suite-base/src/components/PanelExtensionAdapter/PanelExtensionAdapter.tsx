@@ -1,12 +1,19 @@
 // SPDX-FileCopyrightText: Copyright (C) 2023-2026 Bayerische Motoren Werke Aktiengesellschaft (BMW AG)<lichtblick@bmwgroup.com>
 // SPDX-License-Identifier: MPL-2.0
 
+// SPDX-FileCopyrightText: Copyright (C) 2023-2026 Bayerische Motoren Werke Aktiengesellschaft (BMW AG)<lichtblick@bmwgroup.com>
+// SPDX-License-Identifier: MPL-2.0
+
+// SPDX-FileCopyrightText: Copyright (C) 2023-2026 Bayerische Motoren Werke Aktiengesellschaft (BMW AG)<lichtblick@bmwgroup.com>
+// SPDX-License-Identifier: MPL-2.0
+
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
 import { useTheme } from "@mui/material";
 import { produce } from "immer";
+import * as _ from "lodash-es";
 import { CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLatest } from "react-use";
 import { v4 as uuid } from "uuid";
@@ -21,7 +28,6 @@ import {
   PanelExtensionContext,
   ParameterValue,
   RenderState,
-  SettingsTree,
   SettingsTreeAction,
   Subscription,
   Time,
@@ -34,10 +40,6 @@ import {
 } from "@lichtblick/suite-base/components/MessagePipeline";
 import { getTopicToSchemaNameMap } from "@lichtblick/suite-base/components/MessagePipeline/selectors";
 import { usePanelContext } from "@lichtblick/suite-base/components/PanelContext";
-import {
-  collateTopicSchemaConversions,
-  ConverterKey,
-} from "@lichtblick/suite-base/components/PanelExtensionAdapter/messageProcessing";
 import PanelToolbar from "@lichtblick/suite-base/components/PanelToolbar";
 import { useAlertsActions } from "@lichtblick/suite-base/context/AlertsContext";
 import { useAppConfiguration } from "@lichtblick/suite-base/context/AppConfigurationContext";
@@ -55,7 +57,6 @@ import useGlobalVariables from "@lichtblick/suite-base/hooks/useGlobalVariables"
 import { PLAYER_CAPABILITIES } from "@lichtblick/suite-base/players/constants";
 import {
   AdvertiseOptions,
-  InternalSubscribePayload,
   PlayerAlert,
   PlayerPresence,
 } from "@lichtblick/suite-base/players/types";
@@ -69,36 +70,16 @@ import { maybeCast } from "@lichtblick/suite-base/util/maybeCast";
 
 import { PanelConfigVersionError } from "./PanelConfigVersionError";
 import { RenderStateConfig, initRenderStateBuilder } from "./renderState";
-import { BuiltinPanelExtensionContext, MessageConverterAlertHandler } from "./types";
+import { resolveSubscriptions, subscriptionPayload } from "./subscriptionResolution";
+import { BuiltinPanelExtensionContext } from "./types";
 import { useSharedPanelState } from "./useSharedPanelState";
 import { useSubscribeMessageRange } from "./useSubscribeMessageRange";
 
 const log = Logger.getLogger(__filename);
 
-/**
- * Find the converter (if any) that would be used for a given convertTo subscription.
- * Extracted to module level to avoid deeply nested function declarations (SonarCloud S2004).
- */
-function getConverterForSubscription(
-  sub: Subscription,
-  topicToSchemaNameMap: Map<string, string | undefined>,
-  topicSchemaConverters: Map<ConverterKey, { toSchemaName: string }[]>,
-): { toSchemaName: string; supportsLatestPerRenderTick?: boolean } | undefined {
-  if (!sub.convertTo) {
-    return undefined;
-  }
-
-  const topicSchemaName = topicToSchemaNameMap.get(sub.topic);
-  if (topicSchemaName && topicSchemaName === sub.convertTo) {
-    return undefined;
-  }
-
-  const key = `${sub.topic}\n${String(topicSchemaName ?? "<no-schema>")}` as ConverterKey;
-  const convertersForTopic = topicSchemaConverters.get(key) ?? [];
-  return convertersForTopic.find((conv) => conv.toSchemaName === sub.convertTo);
-}
-
-type VersionedPanelConfig = Record<string, unknown> & { [VERSION_CONFIG_KEY]: number };
+type VersionedPanelConfig = Record<string, unknown> & {
+  [VERSION_CONFIG_KEY]: number;
+};
 
 export const VERSION_CONFIG_KEY = "foxgloveConfigVersion";
 
@@ -114,8 +95,7 @@ function isVersionedPanelConfig(config: unknown): config is VersionedPanelConfig
 type PanelExtensionAdapterProps = {
   /** function that initializes the panel extension */
   initPanel:
-    | ExtensionPanelRegistration["initPanel"]
-    | ((context: BuiltinPanelExtensionContext) => void);
+    ExtensionPanelRegistration["initPanel"] | ((context: BuiltinPanelExtensionContext) => void);
   /**
    * If defined, the highest supported version of config the panel supports.
    * Used to prevent older implementations of a panel from trying to access
@@ -172,9 +152,11 @@ function PanelExtensionAdapter(
   const [panelId] = useState(() => uuid());
   const isMounted = useSynchronousMountedState();
   const [error, setError] = useState<Error | undefined>();
-  const [forceConversion, setForceConversion] = useState(new Set<string>());
   const [watchedFields, setWatchedFields] = useState(new Set<keyof RenderState>());
   const messageConverters = useExtensionCatalog(selectInstalledMessageConverters);
+  // The extension context stays stable while live sources discover channels and extensions load.
+  const subscriptionInputs = useLatest({ sortedTopics, messageConverters });
+  const resolvedSubscriptionInputs = useRef(subscriptionInputs.current);
 
   const [localSubscriptions, setLocalSubscriptions] = useState<Subscription[]>([]);
 
@@ -223,18 +205,7 @@ function PanelExtensionAdapter(
   const [buildRenderState, setBuildRenderState] = useState(() => initRenderStateBuilder());
 
   const [sharedPanelState, setSharedPanelState] = useSharedPanelState();
-  const emitMessageConverterAlert = useMemo<MessageConverterAlertHandler>(
-    () => (converter, alert, alertId) => {
-      const converterTag = `message-converter:${converter.extensionId ?? "unknown"}:${
-        converter.fromSchemaName
-      }->${converter.toSchemaName}`;
-      const tag = alertId ? `${converterTag}:${alertId}` : converterTag;
-      setAlert(tag, alert);
-    },
-    [setAlert],
-  );
-
-  const subscribeMessageRange = useSubscribeMessageRange(emitMessageConverterAlert);
+  const subscribeMessageRange = useSubscribeMessageRange();
 
   // Register handlers to update the app settings we subscribe to
   useEffect(() => {
@@ -293,7 +264,6 @@ function PanelExtensionAdapter(
       appSettings,
       colorScheme,
       currentFrame: messageEvents,
-      emitAlert: emitMessageConverterAlert,
       globalVariables,
       hoverValue,
       messageConverters,
@@ -303,8 +273,7 @@ function PanelExtensionAdapter(
       sortedServices,
       subscriptions: localSubscriptions,
       watchedFields,
-      forceConversion,
-      config: initialState.current,
+      panelType: panelName,
     });
 
     if (!renderState) {
@@ -315,9 +284,6 @@ function PanelExtensionAdapter(
       setSlowRender(true);
       return;
     }
-
-    // Clear any conversions that were forced.
-    forceConversion.clear();
 
     setSlowRender(false);
     const resumeFrame = pauseFrame(panelId);
@@ -345,7 +311,6 @@ function PanelExtensionAdapter(
     appSettings,
     buildRenderState,
     colorScheme,
-    emitMessageConverterAlert,
     globalVariables,
     hoverValue,
     localSubscriptions,
@@ -360,11 +325,13 @@ function PanelExtensionAdapter(
     sortedServices,
     watchedFields,
     initialState,
-    forceConversion,
+    panelName,
   ]);
 
   const updatePanelSettingsTree = usePanelSettingsTreeUpdate();
 
+  const settingsTreeRef =
+    useRef<import("@lichtblick/suite").Immutable<import("@lichtblick/suite").SettingsTree>>();
   const extensionsSettings = useExtensionCatalog(getExtensionPanelSettings);
 
   type PartialPanelExtensionContext = Omit<BuiltinPanelExtensionContext, "panelElement">;
@@ -401,10 +368,27 @@ function PanelExtensionAdapter(
       } = action;
 
       saveConfig(
-        produce<{ topics: Record<string, unknown> }>((draft) => {
+        produce<{
+          topics: Record<string, unknown>;
+          channelSettings?: Record<string, Record<string, unknown>>;
+        }>((draft) => {
           const [category, topicName] = path;
 
           if (category === "topics" && topicName != undefined) {
+            const descriptor =
+              path[2] == undefined
+                ? undefined
+                : settingsTreeRef.current?.messageStreams?.find(
+                    (entry) => entry.topic === topicName && entry.channelId === path[2],
+                  );
+            if (descriptor?.channelId != undefined) {
+              if (descriptor.origin.kind !== "converted") {
+                return;
+              }
+              // Converter settings are handled by the shared channel settings bridge.
+              return;
+            }
+
             const topicToSchemaNameMap = getTopicToSchemaNameMap(messagePipelineState());
             const schemaName = topicToSchemaNameMap[topicName];
 
@@ -413,9 +397,6 @@ function PanelExtensionAdapter(
             }
 
             extensionsSettings[panelName]?.[schemaName]?.handler(action, draft.topics[topicName]);
-            setForceConversion((_old) => {
-              return new Set([topicName]);
-            });
           }
         }),
       );
@@ -507,6 +488,9 @@ function PanelExtensionAdapter(
         if (!isMounted()) {
           return;
         }
+        const inputs = subscriptionInputs.current;
+        resolvedSubscriptionInputs.current = inputs;
+        const { sortedTopics: currentTopics, messageConverters: currentConverters } = inputs;
         // ExtensionPanel-Facing subscription type
         const localSubs = topics.map((item): Subscription => {
           if (typeof item === "string") {
@@ -516,53 +500,12 @@ function PanelExtensionAdapter(
           return item;
         });
 
-        // Resolve topic -> schemaName for converter lookup. If we don't know the schema yet,
-        // we default to no sampling (safe "needs all" behavior).
-        const topicToSchemaNameMap = new Map(
-          sortedTopics.map((topic) => [topic.name, topic.schemaName]),
-        );
-
-        // Use the same conversion resolution as renderState to identify converters that apply.
-        const { topicSchemaConverters } = collateTopicSchemaConversions(
+        const resolvedSubscriptions = resolveSubscriptions(
           localSubs,
-          sortedTopics,
-          messageConverters,
+          currentTopics,
+          currentConverters,
         );
-
-        const subscribePayloads = localSubs.map((item): InternalSubscribePayload => {
-          const preloadType = item.preload === true ? "full" : "partial";
-
-          // Preload requires full message history, so sampling is never allowed here.
-          // Also, if the panel didn't request sampling, default to "needs all".
-          if (item.preload === true || item.sampling?.mode !== "latest-per-render-tick") {
-            return { topic: item.topic, preloadType };
-          }
-
-          // Sampling is only allowed if the converter explicitly declares it supports
-          // latest-per-render-tick sampling.
-          // Native/direct paths are denied by default.
-          // If allowed, we set both the sampling request and the internal authorization bit.
-          // MessagePipeline merge logic strips sampling requests unless authorization is present.
-          const converter = getConverterForSubscription(
-            item,
-            topicToSchemaNameMap,
-            topicSchemaConverters,
-          );
-          const topicSchemaName = topicToSchemaNameMap.get(item.topic);
-          const isNativePath =
-            item.convertTo == undefined ||
-            (topicSchemaName != undefined && topicSchemaName === item.convertTo);
-          const samplingAllowed = isNativePath
-            ? false
-            : converter?.supportsLatestPerRenderTick === true;
-
-          return {
-            topic: item.topic,
-            preloadType,
-            samplingRequest: samplingAllowed ? item.sampling : undefined,
-            samplingAuthorized: samplingAllowed ? true : undefined,
-          };
-        });
+        const subscribePayloads = resolvedSubscriptions.map(subscriptionPayload);
 
         setLocalSubscriptions(localSubs);
         setSubscriptions(panelId, subscribePayloads);
@@ -643,13 +586,24 @@ function PanelExtensionAdapter(
         setSubscribedAppSettings(settings);
       },
 
-      updatePanelSettingsEditor: (settings: SettingsTree) => {
+      updatePanelSettingsEditor: (settings, options) => {
+        settingsTreeRef.current = settings;
         if (!isMounted()) {
           return;
         }
         const actionHandler: typeof settings.actionHandler = (action) => {
           settings.actionHandler(action);
-          extensionSettingsActionHandler(action);
+          const path = action.payload.path;
+          const isStreamAction = settings.messageStreams?.some(
+            (entry) =>
+              path[0] === "topics" &&
+              entry.topic === path[1] &&
+              entry.channelId != undefined &&
+              entry.channelId === path[2],
+          );
+          if (options?.handlesMessageStreamSettings !== true || isStreamAction !== true) {
+            extensionSettingsActionHandler(action);
+          }
         };
         updatePanelSettingsTree({ ...settings, actionHandler });
       },
@@ -762,7 +716,20 @@ function PanelExtensionAdapter(
     subscribeMessageRange,
     setAlert,
     clearAlert,
+    subscriptionInputs,
   ]);
+
+  useEffect(() => {
+    const previous = resolvedSubscriptionInputs.current;
+    if (
+      !_.isEqual(previous.sortedTopics, sortedTopics) ||
+      !_.isEqual(previous.messageConverters, messageConverters)
+    ) {
+      // Retry pending selections and remove channels that are no longer advertised, even when
+      // the panel's requested subscriptions haven't changed.
+      partialExtensionContext.subscribe(localSubscriptions);
+    }
+  }, [localSubscriptions, messageConverters, partialExtensionContext, sortedTopics]);
 
   const panelContainerRef = useRef<HTMLDivElement>(ReactNull);
 
