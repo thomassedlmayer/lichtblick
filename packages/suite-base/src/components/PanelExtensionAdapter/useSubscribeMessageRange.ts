@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2023-2026 Bayerische Motoren Werke Aktiengesellschaft (BMW AG)<lichtblick@bmwgroup.com>
 // SPDX-License-Identifier: MPL-2.0
 
+// SPDX-FileCopyrightText: Copyright (C) 2023-2026 Bayerische Motoren Werke Aktiengesellschaft (BMW AG)<lichtblick@bmwgroup.com>
+// SPDX-License-Identifier: MPL-2.0
+
 import { useCallback, useRef } from "react";
 
 import Logger from "@lichtblick/log";
@@ -13,7 +16,7 @@ import {
 } from "@lichtblick/suite-base/context/ExtensionCatalogContext";
 
 import { createMessageRangeIterator } from "./messageRangeIterator";
-import { MessageConverterAlertHandler } from "./types";
+import { resolveSubscriptions } from "./subscriptionResolution";
 
 const log = Logger.getLogger(__filename);
 
@@ -28,9 +31,7 @@ export type UseSubscribeMessageRange = (args: SubscribeMessageRangeArgs) => () =
  * PanelExtensionAdapter and directly by built-in panels (e.g. Plot) without requiring migration
  * to the PanelExtensionContext API.
  */
-export function useSubscribeMessageRange(
-  emitAlert?: MessageConverterAlertHandler,
-): UseSubscribeMessageRange {
+export function useSubscribeMessageRange(): UseSubscribeMessageRange {
   // useMessagePipelineGetter returns a stable getter, so it's safe to call it inside the callback without adding it to dependencies.
   const getMessagePipelineContext = useMessagePipelineGetter();
 
@@ -39,12 +40,16 @@ export function useSubscribeMessageRange(
   const messageConvertersRef = useRef(messageConverters);
   messageConvertersRef.current = messageConverters;
 
-  // Similarly keep emitAlert in a ref so the caller can update it without breaking stability.
-  const emitAlertRef = useRef(emitAlert);
-  emitAlertRef.current = emitAlert;
-
   return useCallback(
-    ({ topic, start, end, convertTo, onNewRangeIterator }: SubscribeMessageRangeArgs) => {
+    ({
+      topic,
+      start,
+      end,
+      channelId,
+      convertTo,
+      converterId,
+      onNewRangeIterator,
+    }: SubscribeMessageRangeArgs) => {
       if (start != undefined && end != undefined && compare(start, end) > 0) {
         onNewRangeIterator((async function* () {})()).catch((err: unknown) => {
           log.error("Error in useSubscribeMessageRange onNewRangeIterator:", err);
@@ -54,20 +59,34 @@ export function useSubscribeMessageRange(
 
       const { sortedTopics, getBatchIterator } = getMessagePipelineContext();
 
+      const resolvedSubscriptions = resolveSubscriptions(
+        [{ topic, channelId, convertTo, converterId }],
+        sortedTopics,
+        messageConvertersRef.current,
+      );
+      const selected = resolvedSubscriptions[0];
+      if (selected == undefined) {
+        return () => {};
+      }
       // Unbounded reads pass no range so players can reuse their full-range caches.
       const range = start != undefined || end != undefined ? { start, end } : undefined;
-      const rawBatchIterator = getBatchIterator(topic, range);
+      const rawBatchIterator = getBatchIterator(topic, {
+        ...range,
+        channelIds: selected.outputChannelIds,
+      });
       if (!rawBatchIterator) {
         return () => {};
       }
 
       const { iterable: messageEventIterable, cancel } = createMessageRangeIterator({
         topic,
+        channelId,
         convertTo,
+        converterId,
+        resolvedSubscriptions,
         rawBatchIterator,
         sortedTopics,
         messageConverters: messageConvertersRef.current ?? [],
-        emitAlert: emitAlertRef.current,
       });
 
       onNewRangeIterator(messageEventIterable).catch((err: unknown) => {
